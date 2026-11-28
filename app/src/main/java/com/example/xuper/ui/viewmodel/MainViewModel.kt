@@ -40,6 +40,20 @@ class MainViewModel(private val repository: ChannelRepository) : ViewModel() {
     private val _selectedListName = MutableStateFlow(ChannelRepository.ALL_LISTS)
     val selectedListName = _selectedListName.asStateFlow()
 
+    var lastFocusedChannelKey: String? = null
+        private set
+
+    var lastFocusedFavoriteKey: String? = null
+        private set
+
+    fun setLastFocusedChannelKey(key: String) {
+        lastFocusedChannelKey = key
+    }
+
+    fun setLastFocusedFavoriteKey(key: String) {
+        lastFocusedFavoriteKey = key
+    }
+
     val availableCategories: StateFlow<List<String>> = combine(
         allChannels,
         selectedListName

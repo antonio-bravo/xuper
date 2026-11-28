@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,10 +49,12 @@ import com.example.xuper.ui.components.rememberAdaptiveLayoutConfig
 import com.example.xuper.ui.stringResourceAI
 import com.example.xuper.ui.viewmodel.Ak47SportsViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Ak47SportsScreen(
     viewModel: Ak47SportsViewModel = viewModel(),
     onPlayFullScreen: ((String) -> Unit)? = null,
+    onClearSearch: () -> Unit = {},
     isSingleColumn: Boolean = true
 ) {
     val context = LocalContext.current
@@ -156,106 +159,73 @@ fun Ak47SportsScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        // Barra de Búsqueda y Filtros
-        val searchBox: @Composable (Modifier) -> Unit = { boxMod ->
-            var isSearchFocused by remember { mutableStateOf(false) }
-            val searchScale by animateFloatAsState(if (isSearchFocused) 1.02f else 1f, label = "searchScale")
+        // Filtros de Categorías (el buscador vive en la cabecera de Deportes)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            categories.forEach { cat ->
+                val isSelected = selectedCategory == cat
+                var isFocused by remember { mutableStateOf(false) }
+                val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "catScale")
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Buscar evento o equipo (ej: Madrid, Barça, F1...)", style = MaterialTheme.typography.bodySmall) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar", modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.setSearchQuery("") }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Limpiar búsqueda", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                modifier = boxMod
-                    .onFocusChanged { isSearchFocused = it.isFocused }
-                    .scale(searchScale)
-                    .border(
-                        width = if (isSearchFocused) 2.dp else 0.dp,
-                        color = if (isSearchFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                        shape = MaterialTheme.shapes.small
+                Surface(
+                    selected = isSelected,
+                    onClick = { viewModel.setSelectedCategory(cat) },
+                    modifier = Modifier
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .scale(scale)
+                        .border(
+                            width = if (isFocused) 3.dp else 0.dp,
+                            color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            shape = MaterialTheme.shapes.small
+                        ),
+                    shape = MaterialTheme.shapes.small,
+                    color = if (isSelected) com.example.xuper.ui.theme.SelectionIndicator else if (isFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = cat,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-            )
-        }
-
-        val categoryRow: @Composable (Modifier) -> Unit = { rowMod ->
-            Row(
-                modifier = rowMod
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                categories.forEach { cat ->
-                    val isSelected = selectedCategory == cat
-                    var isFocused by remember { mutableStateOf(false) }
-                    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "catScale")
-
-                    Surface(
-                        selected = isSelected,
-                        onClick = { viewModel.setSelectedCategory(cat) },
-                        modifier = Modifier
-                            .onFocusChanged { isFocused = it.isFocused }
-                            .scale(scale)
-                            .border(
-                                width = if (isFocused) 3.dp else 0.dp,
-                                color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                                shape = MaterialTheme.shapes.small
-                            ),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (isSelected) com.example.xuper.ui.theme.SelectionIndicator else if (isFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = cat,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-            }
-        }
-
-        if (layoutConfig.isCompact) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                searchBox(Modifier.fillMaxWidth())
-                categoryRow(Modifier.fillMaxWidth())
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                searchBox(Modifier.widthIn(max = 320.dp).weight(1f, fill = false))
-                categoryRow(Modifier.weight(1f))
             }
         }
 
         Spacer(Modifier.height(16.dp))
 
-        if (isLoading) {
+        PullToRefreshBox(
+            isRefreshing = isLoading,
+            onRefresh = { viewModel.loadEvents(forceRefresh = true) },
+            modifier = Modifier.weight(1f)
+        ) {
+        if (isLoading && filteredEvents.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         } else if (errorMessage != null && filteredEvents.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
-            }
+            com.example.xuper.ui.components.EnhancedErrorState(
+                message = errorMessage!!,
+                onRetry = { viewModel.loadEvents(forceRefresh = true) }
+            )
         } else if (filteredEvents.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No hay eventos disponibles en esta categoría", color = Color.Gray)
-            }
+            com.example.xuper.ui.components.EmptyState(
+                message = "No hay eventos disponibles en esta categoría",
+                actionLabel = if (events.isEmpty()) "Reintentar" else "Limpiar filtros",
+                onAction = {
+                    if (events.isEmpty()) {
+                        viewModel.loadEvents(forceRefresh = true)
+                    } else {
+                        onClearSearch()
+                        viewModel.setSearchQuery("")
+                        viewModel.setSelectedCategory("Todos")
+                    }
+                }
+            )
         } else {
             val gridColumns = if (isSingleColumn) 1 else if (layoutConfig.isCompact) 1 else layoutConfig.gridColumns
             val gridState = rememberLazyGridState()
@@ -297,6 +267,7 @@ fun Ak47SportsScreen(
                     )
                 }
             }
+        }
         }
     }
 

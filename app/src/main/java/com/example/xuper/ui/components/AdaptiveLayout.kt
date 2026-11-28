@@ -34,8 +34,21 @@ fun rememberAdaptiveLayoutConfig(): AdaptiveLayoutConfig {
     val screenHeight = configuration.screenHeightDp.dp
 
     return remember(screenWidth, screenHeight) {
+        val isPhoneLandscape = screenHeight < 480.dp && screenWidth < 960.dp
         when {
-            // TV / Large Tablet (>840dp)
+            // Móvil vertical u horizontal (<600dp ancho o altura <480dp)
+            screenWidth < 600.dp || isPhoneLandscape -> AdaptiveLayoutConfig(
+                isCompact = true,
+                isMedium = false,
+                isExpanded = false,
+                gridColumns = if (isPhoneLandscape) 2 else 1,
+                playerHeight = if (isPhoneLandscape) (screenHeight * 0.55f).coerceIn(160.dp, 260.dp)
+                else (screenWidth * 9f / 16f).coerceIn(180.dp, 300.dp),
+                contentPadding = 8.dp,
+                itemSpacing = 8.dp,
+                showMiniPlayer = false
+            )
+            // TV / Large Tablet (>=840dp ancho y >=480dp alto)
             screenWidth >= 840.dp -> AdaptiveLayoutConfig(
                 isCompact = false,
                 isMedium = false,
@@ -46,8 +59,8 @@ fun rememberAdaptiveLayoutConfig(): AdaptiveLayoutConfig {
                 itemSpacing = 12.dp,
                 showMiniPlayer = true
             )
-            // Tablet / Large Phone (600-840dp)
-            screenWidth >= 600.dp -> AdaptiveLayoutConfig(
+            // Tablet (600-840dp)
+            else -> AdaptiveLayoutConfig(
                 isCompact = false,
                 isMedium = true,
                 isExpanded = false,
@@ -56,17 +69,6 @@ fun rememberAdaptiveLayoutConfig(): AdaptiveLayoutConfig {
                 contentPadding = 12.dp,
                 itemSpacing = 10.dp,
                 showMiniPlayer = true
-            )
-            // Phone (<600dp)
-            else -> AdaptiveLayoutConfig(
-                isCompact = true,
-                isMedium = false,
-                isExpanded = false,
-                gridColumns = 1,
-                playerHeight = (screenWidth * 9f / 16f).coerceIn(180.dp, 300.dp),
-                contentPadding = 8.dp,
-                itemSpacing = 8.dp,
-                showMiniPlayer = false
             )
         }
     }

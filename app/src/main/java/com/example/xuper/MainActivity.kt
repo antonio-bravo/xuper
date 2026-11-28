@@ -112,6 +112,9 @@ class XuperAppState(
 
     var showLanguageDialog by mutableStateOf(false)
     var selectedChannel by mutableStateOf<Channel?>(null)
+    var lastWatchedChannel by mutableStateOf(loadLastWatchedChannel(sharedPrefs))
+        private set
+    var selectedSportsTab by mutableIntStateOf(0)
 
     var refreshTrigger by mutableIntStateOf(0)
         private set
@@ -180,6 +183,8 @@ class XuperAppState(
         if (target != null && target.url.isNotEmpty()) {
             activeZicoTokenInfo = null
             selectedChannel = target
+            lastWatchedChannel = target
+            saveLastWatchedChannel(sharedPrefs, target)
             if (channelList.isNotEmpty()) {
                 activeChannelList = channelList
             }
@@ -232,8 +237,43 @@ class XuperAppState(
     fun setSearchQuery(query: String) = viewModel.setSearchQuery(query)
     fun setSelectedCategory(category: String) = viewModel.setSelectedCategory(category)
     fun setSelectedListName(listName: String) = viewModel.setSelectedListName(listName)
+    val lastFocusedChannelKey: String? get() = viewModel.lastFocusedChannelKey
+    val lastFocusedFavoriteKey: String? get() = viewModel.lastFocusedFavoriteKey
+    fun setLastFocusedChannelKey(key: String) = viewModel.setLastFocusedChannelKey(key)
+    fun setLastFocusedFavoriteKey(key: String) = viewModel.setLastFocusedFavoriteKey(key)
 
     companion object {
+        private fun saveLastWatchedChannel(sharedPrefs: SharedPreferences, channel: Channel) {
+            val obj = JSONObject().apply {
+                put("name", channel.name)
+                put("url", channel.url)
+                put("logo", channel.logo ?: "")
+                put("category", channel.category)
+                put("sourceListName", channel.sourceListName)
+                put("isFavorite", channel.isFavorite)
+            }
+            sharedPrefs.edit { putString("last_watched_channel", obj.toString()) }
+        }
+
+        fun loadLastWatchedChannel(sharedPrefs: SharedPreferences): Channel? {
+            val raw = sharedPrefs.getString("last_watched_channel", null) ?: return null
+            return try {
+                val obj = JSONObject(raw)
+                val url = obj.optString("url", "")
+                if (url.isEmpty()) return null
+                Channel(
+                    name = obj.optString("name", "Canal"),
+                    url = url,
+                    logo = obj.optString("logo", "").ifEmpty { null },
+                    category = obj.optString("category", "Otros"),
+                    sourceListName = obj.optString("sourceListName", ""),
+                    isFavorite = obj.optBoolean("isFavorite", false)
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         fun loadM3uLists(sharedPrefs: SharedPreferences): List<M3UList> {
             val saved = sharedPrefs.getString("m3u_lists", null)
             if (!saved.isNullOrEmpty()) {
@@ -296,7 +336,7 @@ fun rememberXuperAppState(
     val context = LocalContext.current
     val navState = rememberNavigationState(
         startRoute = XuperNavKey.Tv,
-        topLevelRoutes = setOf(XuperNavKey.Tv, XuperNavKey.Favorites, XuperNavKey.Arena, XuperNavKey.ZicoTv, XuperNavKey.Ak47Sports, XuperNavKey.Lists, XuperNavKey.Config)
+        topLevelRoutes = setOf(XuperNavKey.Tv, XuperNavKey.Sports, XuperNavKey.Favorites, XuperNavKey.Lists, XuperNavKey.Config)
     )
     val navigator = remember { Navigator(navState) }
     return remember(viewModel, navigator) {
@@ -359,7 +399,10 @@ fun XuperApp() {
                     isSingleColumn = isSingleColumn,
                     onToggleSingleColumn = { isSingleColumn = !isSingleColumn },
                     availableUpdate = appState.availableUpdate,
-                    onOpenUpdateDialog = { appState.showUpdateDialog = true }
+                    onOpenUpdateDialog = { appState.showUpdateDialog = true },
+                    lastFocusedChannelKey = appState.lastFocusedChannelKey,
+                    onChannelFocused = { appState.setLastFocusedChannelKey(it) },
+                    lastWatchedChannel = appState.lastWatchedChannel
                 )
             }
         }
@@ -368,34 +411,23 @@ fun XuperApp() {
                 channels = favoriteChannels,
                 onToggleFavorite = { appState.toggleFavorite(it) },
                 onChannelSelected = { channel -> appState.playChannelFullScreen(channel, favoriteChannels) },
-                isSingleColumn = isSingleColumn
+                isSingleColumn = isSingleColumn,
+                lastFocusedChannelKey = appState.lastFocusedFavoriteKey,
+                onChannelFocused = { appState.setLastFocusedFavoriteKey(it) },
+                onExploreChannels = { appState.navigator.navigate(XuperNavKey.Tv) }
             )
         }
-        entry<XuperNavKey.Arena> { _ ->
-            ArenaScreen(
-                viewModel = arenaViewModel,
-                onPlayFullScreen = { url -> appState.playUrlFullScreen(url) }
-            )
-        }
-        entry<XuperNavKey.ZicoTv> { _ ->
-            LaunchedEffect(searchQuery) {
-                zicoTvViewModel.setSearchQuery(searchQuery.orEmpty())
-            }
-            ZicoTvScreen(
-                viewModel = zicoTvViewModel,
+        entry<XuperNavKey.Sports> { _ ->
+            SportsHubScreen(
+                selectedTab = appState.selectedSportsTab,
+                onSelectTab = { appState.selectedSportsTab = it },
+                arenaViewModel = arenaViewModel,
+                ak47SportsViewModel = ak47SportsViewModel,
+                zicoTvViewModel = zicoTvViewModel,
+                searchQuery = searchQuery.orEmpty(),
+                isSingleColumn = isSingleColumn,
                 onPlayFullScreen = { url -> appState.playUrlFullScreen(url) },
-                onPlayZicoChannel = { tokenInfo -> appState.playZicoChannelFullScreen(tokenInfo) },
-                isSingleColumn = isSingleColumn
-            )
-        }
-        entry<XuperNavKey.Ak47Sports> { _ ->
-            LaunchedEffect(searchQuery) {
-                ak47SportsViewModel.setSearchQuery(searchQuery.orEmpty())
-            }
-            Ak47SportsScreen(
-                viewModel = ak47SportsViewModel,
-                onPlayFullScreen = { url -> appState.playUrlFullScreen(url) },
-                isSingleColumn = isSingleColumn
+                onPlayZicoChannel = { tokenInfo -> appState.playZicoChannelFullScreen(tokenInfo) }
             )
         }
         entry<XuperNavKey.Lists> { _ ->
@@ -463,22 +495,21 @@ fun XuperApp() {
             onClose = { appState.closeFullScreen() }
         )
     } else if (layoutConfig.isCompact) {
-        // Modo Móvil: Barra inferior limpia de 5 ítems + menú "Más"
-        var showMoreSheet by remember { mutableStateOf(false) }
+        // Modo Móvil: 5 secciones directas en NavigationBar
         val currentRoute = appState.navigator.state.topLevelRoute
-        val moreRoutes = setOf(XuperNavKey.Ak47Sports, XuperNavKey.Lists, XuperNavKey.Config)
 
         Scaffold(
             bottomBar = {
                 NavigationBar {
-                    val primaryItems = listOf(
+                    val navItems = listOf(
                         Triple(XuperNavKey.Tv, Icons.Default.Tv, stringResourceAI("tv")),
+                        Triple(XuperNavKey.Sports, Icons.Default.SportsSoccer, stringResourceAI("sports")),
                         Triple(XuperNavKey.Favorites, Icons.Default.Favorite, stringResourceAI("favorites")),
-                        Triple(XuperNavKey.Arena, Icons.Default.SportsSoccer, "Arena"),
-                        Triple(XuperNavKey.ZicoTv, Icons.Default.VpnKey, "ZicoTV")
+                        Triple(XuperNavKey.Lists, Icons.AutoMirrored.Filled.List, stringResourceAI("lists")),
+                        Triple(XuperNavKey.Config, Icons.Default.Settings, stringResourceAI("settings"))
                     )
 
-                    primaryItems.forEach { (route, icon, label) ->
+                    navItems.forEach { (route, icon, label) ->
                         NavigationBarItem(
                             selected = currentRoute == route,
                             onClick = { appState.navigator.navigate(route) },
@@ -486,13 +517,6 @@ fun XuperApp() {
                             label = { Text(label, maxLines = 1, softWrap = false) }
                         )
                     }
-
-                    NavigationBarItem(
-                        selected = currentRoute in moreRoutes,
-                        onClick = { showMoreSheet = true },
-                        icon = { Icon(Icons.Default.Menu, contentDescription = "Más") },
-                        label = { Text("Más", maxLines = 1, softWrap = false) }
-                    )
                 }
             }
         ) { innerPadding ->
@@ -505,53 +529,6 @@ fun XuperApp() {
                     entries = appState.navigator.state.toEntries(@Suppress("UNCHECKED_CAST") (entryProvider as (NavKey) -> NavEntry<NavKey>)),
                     onBack = { appState.navigator.goBack() }
                 )
-            }
-        }
-
-        if (showMoreSheet) {
-            ModalBottomSheet(onDismissRequest = { showMoreSheet = false }) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val moreItems = listOf(
-                        Triple(XuperNavKey.Ak47Sports, Icons.Default.SportsSoccer, "AK47Sports"),
-                        Triple(XuperNavKey.Lists, Icons.AutoMirrored.Filled.List, stringResourceAI("lists")),
-                        Triple(XuperNavKey.Config, Icons.Default.Settings, stringResourceAI("settings"))
-                    )
-                    moreItems.forEach { (route, icon, label) ->
-                        val isSelected = currentRoute == route
-                        Surface(
-                            onClick = {
-                                showMoreSheet = false
-                                appState.navigator.navigate(route)
-                            },
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    icon,
-                                    contentDescription = label,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     } else {
@@ -677,10 +654,8 @@ fun TvSidePanel(
             // 1. Elementos de Navegación (Arriba)
             val navItems = listOf(
                 Triple(XuperNavKey.Tv, Icons.Default.Tv, stringResourceAI("tv")),
+                Triple(XuperNavKey.Sports, Icons.Default.SportsSoccer, stringResourceAI("sports")),
                 Triple(XuperNavKey.Favorites, Icons.Default.Favorite, stringResourceAI("favorites")),
-                Triple(XuperNavKey.Arena, Icons.Default.SportsSoccer, "Arena"),
-                Triple(XuperNavKey.ZicoTv, Icons.Default.VpnKey, "ZicoTV"),
-                Triple(XuperNavKey.Ak47Sports, Icons.Default.SportsSoccer, "AK47Sports"),
                 Triple(XuperNavKey.Lists, Icons.AutoMirrored.Filled.List, stringResourceAI("lists")),
                 Triple(XuperNavKey.Config, Icons.Default.Settings, stringResourceAI("settings"))
             )

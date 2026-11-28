@@ -23,6 +23,7 @@ object LanguageManager {
     private val translations = mapOf(
         AppLanguage.ES to mapOf(
             "tv" to "TV",
+            "sports" to "Deportes",
             "favorites" to "Favoritos",
             "lists" to "Listas",
             "settings" to "Ajustes",
@@ -48,6 +49,7 @@ object LanguageManager {
         ),
         AppLanguage.EN to mapOf(
             "tv" to "TV",
+            "sports" to "Sports",
             "favorites" to "Favorites",
             "lists" to "Lists",
             "settings" to "Settings",
@@ -73,6 +75,7 @@ object LanguageManager {
         ),
         AppLanguage.FR to mapOf(
             "tv" to "TV",
+            "sports" to "Sports",
             "favorites" to "Favoris",
             "lists" to "Listes",
             "settings" to "Paramètres",
@@ -98,6 +101,7 @@ object LanguageManager {
         ),
         AppLanguage.DE to mapOf(
             "tv" to "TV",
+            "sports" to "Sport",
             "favorites" to "Favoriten",
             "lists" to "Listen",
             "settings" to "Einstellungen",
@@ -123,6 +127,7 @@ object LanguageManager {
         ),
         AppLanguage.RU to mapOf(
             "tv" to "ТВ",
+            "sports" to "Спорт",
             "favorites" to "Избранное",
             "lists" to "Списки",
             "settings" to "Настройки",

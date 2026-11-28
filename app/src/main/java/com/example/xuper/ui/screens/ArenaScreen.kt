@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +63,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ArenaScreen(
     viewModel: ArenaViewModel = viewModel(),
+    searchQuery: String = "",
+    onClearSearch: () -> Unit = {},
     onPlayFullScreen: ((String) -> Unit)? = null
 ) {
     val events by viewModel.events.collectAsState()
@@ -87,7 +90,6 @@ fun ArenaScreen(
     var channelPeers by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
     var isLoadingPeersMap by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
-    var searchQuery by remember { mutableStateOf("") }
     var selectedSportFilter by remember { mutableStateOf("Todos") }
     val todayDate = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date()) }
 
@@ -445,91 +447,45 @@ fun ArenaScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        // Filtros rápidos: Buscador + Solo HOY + Deporte
+        // Filtros rápidos: Solo HOY + Deporte (el buscador vive en la cabecera de Deportes)
         val sportFilters = remember(events) {
             val sports = events.map { it.sport }.filter { it.isNotEmpty() }.distinct().sorted()
             listOf("Todos", "🔴 HOY") + sports
         }
 
-        val arenaSearchBox: @Composable (Modifier) -> Unit = { boxMod ->
-            var isSearchFocused by remember { mutableStateOf(false) }
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Buscar partido, competición o equipo...", style = MaterialTheme.typography.bodySmall) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar", modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Limpiar búsqueda", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                modifier = boxMod
-                    .onFocusChanged { isSearchFocused = it.isFocused }
-                    .border(
-                        width = if (isSearchFocused) 2.dp else 0.dp,
-                        color = if (isSearchFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                        shape = MaterialTheme.shapes.small
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            sportFilters.forEach { filter ->
+                val isSelected = selectedSportFilter == filter
+                var isFocused by remember { mutableStateOf(false) }
+                val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "arenaFilterScale")
+
+                Surface(
+                    selected = isSelected,
+                    onClick = { selectedSportFilter = filter },
+                    modifier = Modifier
+                        .onFocusChanged { isFocused = it.isFocused }
+                        .scale(scale)
+                        .border(
+                            width = if (isFocused) 3.dp else 0.dp,
+                            color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            shape = MaterialTheme.shapes.small
+                        ),
+                    shape = MaterialTheme.shapes.small,
+                    color = if (isSelected) com.example.xuper.ui.theme.SelectionIndicator else if (isFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = filter,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isSelected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-            )
-        }
-
-        val arenaFilterRow: @Composable (Modifier) -> Unit = { rowMod ->
-            Row(
-                modifier = rowMod
-                    .horizontalScroll(rememberScrollState())
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                sportFilters.forEach { filter ->
-                    val isSelected = selectedSportFilter == filter
-                    var isFocused by remember { mutableStateOf(false) }
-                    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "arenaFilterScale")
-
-                    Surface(
-                        selected = isSelected,
-                        onClick = { selectedSportFilter = filter },
-                        modifier = Modifier
-                            .onFocusChanged { isFocused = it.isFocused }
-                            .scale(scale)
-                            .border(
-                                width = if (isFocused) 3.dp else 0.dp,
-                                color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                                shape = MaterialTheme.shapes.small
-                            ),
-                        shape = MaterialTheme.shapes.small,
-                        color = if (isSelected) com.example.xuper.ui.theme.SelectionIndicator else if (isFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = filter,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isSelected) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
-            }
-        }
-
-        if (layoutConfig.isCompact) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                arenaSearchBox(Modifier.fillMaxWidth())
-                arenaFilterRow(Modifier.fillMaxWidth())
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                arenaSearchBox(Modifier.widthIn(max = 320.dp).weight(1f, fill = false))
-                arenaFilterRow(Modifier.weight(1f))
             }
         }
 
@@ -550,7 +506,12 @@ fun ArenaScreen(
             }
         }
 
-        if (isLoading) {
+        PullToRefreshBox(
+            isRefreshing = isLoading,
+            onRefresh = { viewModel.loadData(autoScan = true, forceRefresh = true) },
+            modifier = Modifier.weight(1f)
+        ) {
+        if (isLoading && filteredEvents.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
@@ -558,12 +519,18 @@ fun ArenaScreen(
             val grouped = remember(filteredEvents) { filteredEvents.groupBy { it.date } }
 
             if (filteredEvents.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (events.isEmpty()) "No hay eventos disponibles en esta fuente" else "No hay eventos que coincidan con el filtro",
-                        color = Color.Gray
-                    )
-                }
+                com.example.xuper.ui.components.EmptyState(
+                    message = if (events.isEmpty()) "No hay eventos disponibles en esta fuente" else "No hay eventos que coincidan con el filtro",
+                    actionLabel = if (events.isEmpty()) "Reintentar" else "Limpiar filtros",
+                    onAction = {
+                        if (events.isEmpty()) {
+                            viewModel.loadData(autoScan = true, forceRefresh = true)
+                        } else {
+                            onClearSearch()
+                            selectedSportFilter = "Todos"
+                        }
+                    }
+                )
             } else {
                 val listState = rememberLazyListState()
                 val restoreFocusRequester = remember { FocusRequester() }
@@ -652,14 +619,21 @@ fun ArenaScreen(
                                 modifier = if (eventKey == lastFocusedKey) Modifier.focusRequester(restoreFocusRequester) else Modifier,
                                 onRowClick = {
                                     viewModel.setLastFocusedEventKey(eventKey)
-                                    selectedEventForPicker = it
-                                    showChannelPicker = true
+                                    val available = it.channels.filter { ch -> streams[ch] != null }
+                                    if (available.size == 1) {
+                                        val hash = streams[available.first()]!!
+                                        onPlayFullScreen?.invoke(hash)
+                                    } else {
+                                        selectedEventForPicker = it
+                                        showChannelPicker = true
+                                    }
                                 }
                             )
                         }
                     }
                 }
             }
+        }
         }
     }
 }

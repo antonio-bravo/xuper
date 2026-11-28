@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,7 @@ import com.example.xuper.ui.components.UniversalPlayer
 
 import com.example.xuper.util.PlayerUtils
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainTvScreen(
     channels: List<Channel>,
@@ -59,7 +62,10 @@ fun MainTvScreen(
     isSingleColumn: Boolean,
     onToggleSingleColumn: () -> Unit = {},
     availableUpdate: com.example.xuper.util.AppUpdateInfo? = null,
-    onOpenUpdateDialog: () -> Unit = {}
+    onOpenUpdateDialog: () -> Unit = {},
+    lastFocusedChannelKey: String? = null,
+    onChannelFocused: (String) -> Unit = {},
+    lastWatchedChannel: Channel? = null
 ) {
     var showPlayerDialog by remember { mutableStateOf<Channel?>(null) }
     val context = LocalContext.current
@@ -124,28 +130,177 @@ fun MainTvScreen(
             }
         }
 
-        // Filtro de Listas (Solo las activas/enabled)
+        lastWatchedChannel?.let { recent ->
+            var isRecentFocused by remember { mutableStateOf(false) }
+            Surface(
+                onClick = {
+                    onChannelFocused(recent.url + recent.name)
+                    onChannelSelected(recent)
+                },
+                shape = MaterialTheme.shapes.small,
+                color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                contentColor = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .onFocusChanged { isRecentFocused = it.isFocused }
+                    .border(
+                        width = if (isRecentFocused) 2.dp else 0.dp,
+                        color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                        shape = MaterialTheme.shapes.small
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Seguir viendo: ${recent.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Buscador colapsable bajo demanda en móvil (mismo patrón que Deportes)
+        var isMobileSearchOpen by remember { mutableStateOf(false) }
+        val mobileSearchFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(isMobileSearchOpen) {
+            if (isMobileSearchOpen) {
+                kotlinx.coroutines.delay(60)
+                try {
+                    mobileSearchFocusRequester.requestFocus()
+                } catch (_: Exception) {}
+            }
+        }
+
+        if (layoutConfig.isCompact) {
+            androidx.compose.animation.AnimatedVisibility(visible = isMobileSearchOpen || searchQuery.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .focusRequester(mobileSearchFocusRequester),
+                    placeholder = { Text(stringResourceAI("search_placeholder"), style = MaterialTheme.typography.bodySmall) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                onSearchChange("")
+                                isMobileSearchOpen = false
+                            },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Limpiar", modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+
+        // Barra única compacta de filtros: Selector de Lista + Chips de Categorías
         val allListsLabel = stringResourceAI("all_lists")
         val listSources = remember(m3uLists, allListsLabel) {
             listOf(com.example.xuper.data.ChannelRepository.ALL_LISTS to allListsLabel) +
                 m3uLists.filter { it.enabled }.map { it.name to it.name }
         }
+        val selectedListLabel = remember(listSources, selectedListName, allListsLabel) {
+            listSources.find { it.first == selectedListName }?.second ?: allListsLabel
+        }
+        var showListDropdown by remember { mutableStateOf(false) }
+
+        val allCategoriesLabel = stringResourceAI("all_categories")
+        val categories = remember(availableCategories, allCategoriesLabel) {
+            listOf(com.example.xuper.data.ChannelRepository.ALL_CATEGORIES to allCategoriesLabel) +
+                availableCategories.map { it to it }
+        }
+
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (layoutConfig.isCompact) {
-                // En móvil incluir botones de refresco y vista en cabecera
-                IconButton(onClick = onRefreshM3U, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refrescar Listas", modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = onToggleSingleColumn, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = if (isSingleColumn) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
-                        contentDescription = "Cambiar vista",
-                        modifier = Modifier.size(20.dp)
+            Box {
+                var isListBtnFocused by remember { mutableStateOf(false) }
+                val listBtnScale by animateFloatAsState(if (isListBtnFocused) 1.06f else 1f, label = "listBtnScale")
+                FilterChip(
+                    selected = selectedListName != com.example.xuper.data.ChannelRepository.ALL_LISTS,
+                    onClick = { showListDropdown = true },
+                    leadingIcon = {
+                        Icon(
+                            Icons.AutoMirrored.Filled.List,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = "Seleccionar lista",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    label = { Text(selectedListLabel, maxLines = 1) },
+                    modifier = Modifier
+                        .focusRequester(filterFocusRequester)
+                        .onFocusChanged { isListBtnFocused = it.isFocused }
+                        .scale(listBtnScale)
+                        .border(
+                            width = if (isListBtnFocused) 3.dp else 0.dp,
+                            color = if (isListBtnFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            shape = MaterialTheme.shapes.small
+                        ),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = com.example.xuper.ui.theme.SelectionIndicator,
+                        selectedLabelColor = Color.Black,
+                        containerColor = if (isListBtnFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant,
+                        labelColor = if (isListBtnFocused) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                )
+                DropdownMenu(
+                    expanded = showListDropdown,
+                    onDismissRequest = { showListDropdown = false }
+                ) {
+                    listSources.forEach { (listKey, listLabel) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = listLabel,
+                                    fontWeight = if (selectedListName == listKey) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selectedListName == listKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = {
+                                onListNameChange(listKey)
+                                showListDropdown = false
+                            },
+                            leadingIcon = if (selectedListName == listKey) {
+                                { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                            } else null
+                        )
+                    }
                 }
             }
 
@@ -154,19 +309,18 @@ fun MainTvScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(listSources.size, key = { listSources[it].first }) { index ->
-                    val (listKey, listLabel) = listSources[index]
+                items(categories.size, key = { categories[it].first }) { index ->
+                    val (categoryKey, categoryLabel) = categories[index]
                     var isFocused by remember { mutableStateOf(value = false) }
-                    val chipScale by animateFloatAsState(if (isFocused) 1.1f else 1f, label = "chipScale")
+                    val catScale by animateFloatAsState(if (isFocused) 1.08f else 1f, label = "catScale")
                     FilterChip(
-                        selected = selectedListName == listKey,
-                        onClick = { onListNameChange(listKey) },
-                        label = { Text(listLabel) },
+                        selected = selectedCategory == categoryKey,
+                        onClick = { onCategoryChange(categoryKey) },
+                        label = { Text(categoryLabel) },
                         modifier = Modifier
                             .padding(end = 4.dp)
-                            .then(if (index == 0) Modifier.focusRequester(filterFocusRequester) else Modifier)
                             .onFocusChanged { isFocused = it.isFocused }
-                            .scale(chipScale)
+                            .scale(catScale)
                             .border(
                                 width = if (isFocused) 3.dp else 0.dp,
                                 color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
@@ -181,74 +335,53 @@ fun MainTvScreen(
                     )
                 }
             }
-        }
 
-        // Filtro de Categorías
-        val allCategoriesLabel = stringResourceAI("all_categories")
-        val categories = remember(availableCategories, allCategoriesLabel) {
-            listOf(com.example.xuper.data.ChannelRepository.ALL_CATEGORIES to allCategoriesLabel) +
-                availableCategories.map { it to it }
-        }
-        LazyRow(modifier = Modifier.padding(horizontal = 8.dp)) {
-            items(categories.size, key = { categories[it].first }) { index ->
-                val (categoryKey, categoryLabel) = categories[index]
-                var isFocused by remember { mutableStateOf(value = false) }
-                val catScale by animateFloatAsState(if (isFocused) 1.1f else 1f, label = "catScale")
-                FilterChip(
-                    selected = selectedCategory == categoryKey,
-                    onClick = { onCategoryChange(categoryKey) },
-                    label = { Text(categoryLabel) },
-                    modifier = Modifier
-                        .padding(end = 4.dp)
-                        .onFocusChanged { isFocused = it.isFocused }
-                        .scale(catScale)
-                        .border(
-                            width = if (isFocused) 3.dp else 0.dp,
-                            color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                            shape = MaterialTheme.shapes.small
-                        ),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = com.example.xuper.ui.theme.SelectionIndicator,
-                        selectedLabelColor = Color.Black,
-                        containerColor = if (isFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant,
-                        labelColor = if (isFocused) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant
+            if (layoutConfig.isCompact) {
+                IconButton(
+                    onClick = { isMobileSearchOpen = !isMobileSearchOpen },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isMobileSearchOpen) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = "Buscar",
+                        tint = if (isMobileSearchOpen || searchQuery.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
-                )
+                }
+                IconButton(onClick = onRefreshM3U, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refrescar Listas", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onToggleSingleColumn, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = if (isSingleColumn) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
+                        contentDescription = "Cambiar vista",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
-        ChannelList(
-            channels = channels,
-            onChannelSelected = { showPlayerDialog = it },
-            onToggleFavorite = onToggleFavorite,
-            isSingleColumn = isSingleColumn,
-            isLoading = isLoading && channels.isEmpty(),
+        PullToRefreshBox(
+            isRefreshing = isLoading,
+            onRefresh = onRefreshM3U,
             modifier = Modifier.weight(1f)
-        )
-
-        // Buscador al pie en formato móvil compacto
-        if (layoutConfig.isCompact) {
-            TextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                placeholder = { Text(stringResourceAI("search_placeholder")) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+        ) {
+            ChannelList(
+                channels = channels,
+                onChannelSelected = {
+                    onChannelFocused(it.url + it.name)
+                    onChannelSelected(it)
                 },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                    unfocusedIndicatorColor = Color.Transparent,
-                )
+                onChannelLongClick = {
+                    onChannelFocused(it.url + it.name)
+                    showPlayerDialog = it
+                },
+                onToggleFavorite = onToggleFavorite,
+                isSingleColumn = isSingleColumn,
+                isLoading = isLoading && channels.isEmpty(),
+                lastFocusedKey = lastFocusedChannelKey,
+                isDialogOpen = showPlayerDialog != null,
+                modifier = Modifier.fillMaxSize()
             )
         }
     }

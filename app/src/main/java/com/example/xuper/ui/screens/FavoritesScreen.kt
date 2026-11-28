@@ -20,7 +20,10 @@ fun FavoritesScreen(
     channels: List<Channel>,
     onToggleFavorite: (Channel) -> Unit,
     onChannelSelected: (Channel?) -> Unit,
-    isSingleColumn: Boolean = true
+    isSingleColumn: Boolean = true,
+    lastFocusedChannelKey: String? = null,
+    onChannelFocused: (String) -> Unit = {},
+    onExploreChannels: (() -> Unit)? = null
 ) {
     val layoutConfig = rememberAdaptiveLayoutConfig()
     var showPlayerDialog by remember { mutableStateOf<Channel?>(null) }
@@ -55,14 +58,25 @@ fun FavoritesScreen(
         if (channels.isEmpty()) {
             EmptyState(
                 message = "No tienes canales favoritos.\nMantén presionado sobre un canal para agregarlo.",
-                icon = Icons.Default.FavoriteBorder
+                icon = Icons.Default.FavoriteBorder,
+                actionLabel = if (onExploreChannels != null) "Explorar canales" else null,
+                onAction = onExploreChannels
             )
         } else {
             ChannelList(
                 channels = channels,
-                onChannelSelected = { showPlayerDialog = it },
+                onChannelSelected = {
+                    onChannelFocused(it.url + it.name)
+                    onChannelSelected(it)
+                },
+                onChannelLongClick = {
+                    onChannelFocused(it.url + it.name)
+                    showPlayerDialog = it
+                },
                 onToggleFavorite = onToggleFavorite,
                 isSingleColumn = isSingleColumn,
+                lastFocusedKey = lastFocusedChannelKey,
+                isDialogOpen = showPlayerDialog != null,
                 modifier = Modifier.weight(1f)
             )
         }

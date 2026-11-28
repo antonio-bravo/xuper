@@ -9,9 +9,11 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -19,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,8 +38,10 @@ fun ChannelCard(
     onChannelSelected: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
     modifier: Modifier = Modifier,
+    onChannelLongClick: ((Channel) -> Unit)? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val layoutConfig = rememberAdaptiveLayoutConfig()
     val isFavorite = channel.isFavorite
     val isAceStream = remember(channel.url) {
         com.example.xuper.util.PlayerUtils.isAceStreamUrl(channel.url)
@@ -65,7 +71,7 @@ fun ChannelCard(
             )
             .combinedClickable(
                 onClick = { onChannelSelected(channel) },
-                onLongClick = { onToggleFavorite(channel) },
+                onLongClick = { onChannelLongClick?.invoke(channel) ?: onToggleFavorite(channel) },
             ),
         colors = CardDefaults.cardColors(
             containerColor = when {
@@ -143,33 +149,47 @@ fun ChannelCard(
                     )
                 }
             }
-            var isFavFocused by remember { mutableStateOf(false) }
-            val favScale by animateFloatAsState(if (isFavFocused) 1.2f else 1f, label = "favBtnScale")
-            IconButton(
-                onClick = { onToggleFavorite(channel) },
-                modifier = Modifier
-                    .onFocusChanged { isFavFocused = it.isFocused }
-                    .scale(favScale)
-                    .background(
-                        color = if (isFavFocused) com.example.xuper.ui.theme.FocusBackground else Color.Transparent,
-                        shape = androidx.compose.foundation.shape.CircleShape
-                    )
-                    .border(
-                        width = if (isFavFocused) 2.dp else 0.dp,
-                        color = if (isFavFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                        shape = androidx.compose.foundation.shape.CircleShape
-                    )
-            ) {
+            if (layoutConfig.isTvMode) {
+                // En Android TV: icono visual para mantener un único foco por tarjeta (OK largo alterna favorito)
                 Icon(
                     imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = "Favorito",
                     tint = when {
                         isFavorite -> Color.Red
-                        isFavFocused -> Color.Black
+                        isFocused -> Color.Black
                         else -> Color.Gray
                     },
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.padding(8.dp).size(24.dp),
                 )
+            } else {
+                var isFavFocused by remember { mutableStateOf(false) }
+                val favScale by animateFloatAsState(if (isFavFocused) 1.2f else 1f, label = "favBtnScale")
+                IconButton(
+                    onClick = { onToggleFavorite(channel) },
+                    modifier = Modifier
+                        .onFocusChanged { isFavFocused = it.isFocused }
+                        .scale(favScale)
+                        .background(
+                            color = if (isFavFocused) com.example.xuper.ui.theme.FocusBackground else Color.Transparent,
+                            shape = androidx.compose.foundation.shape.CircleShape
+                        )
+                        .border(
+                            width = if (isFavFocused) 2.dp else 0.dp,
+                            color = if (isFavFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            shape = androidx.compose.foundation.shape.CircleShape
+                        )
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "Favorito",
+                        tint = when {
+                            isFavorite -> Color.Red
+                            isFavFocused -> Color.Black
+                            else -> Color.Gray
+                        },
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
     }
@@ -181,8 +201,11 @@ fun ChannelList(
     onChannelSelected: (Channel) -> Unit,
     onToggleFavorite: (Channel) -> Unit,
     modifier: Modifier = Modifier,
+    onChannelLongClick: ((Channel) -> Unit)? = null,
     isSingleColumn: Boolean = true,
-    isLoading: Boolean = false
+    isLoading: Boolean = false,
+    lastFocusedKey: String? = null,
+    isDialogOpen: Boolean = false
 ) {
     if (isLoading) {
         ChannelListSkeleton()
@@ -191,9 +214,27 @@ fun ChannelList(
 
     val layoutConfig = rememberAdaptiveLayoutConfig()
     val gridColumns = if (isSingleColumn) 1 else layoutConfig.gridColumns
+    val restoreFocusRequester = remember { FocusRequester() }
 
     if (gridColumns == 1) {
+        val listState = rememberLazyListState()
+        LaunchedEffect(isDialogOpen, channels, lastFocusedKey) {
+            if (!isDialogOpen && lastFocusedKey != null) {
+                val idx = channels.indexOfFirst { (it.url + it.name) == lastFocusedKey }
+                if (idx >= 0) {
+                    val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == idx }
+                    if (!isVisible) {
+                        listState.scrollToItem(idx)
+                    }
+                    kotlinx.coroutines.delay(80)
+                    try {
+                        restoreFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(layoutConfig.contentPadding),
             verticalArrangement = Arrangement.spacedBy(layoutConfig.itemSpacing),
             modifier = modifier,
@@ -202,15 +243,35 @@ fun ChannelList(
                 items = channels,
                 key = { it.url + it.name }
             ) { channel ->
+                val itemKey = channel.url + channel.name
                 ChannelCard(
                     channel = channel,
                     onChannelSelected = onChannelSelected,
                     onToggleFavorite = onToggleFavorite,
+                    onChannelLongClick = onChannelLongClick,
+                    modifier = if (itemKey == lastFocusedKey) Modifier.focusRequester(restoreFocusRequester) else Modifier
                 )
             }
         }
     } else {
+        val gridState = rememberLazyGridState()
+        LaunchedEffect(isDialogOpen, channels, lastFocusedKey) {
+            if (!isDialogOpen && lastFocusedKey != null) {
+                val idx = channels.indexOfFirst { (it.url + it.name) == lastFocusedKey }
+                if (idx >= 0) {
+                    val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == idx }
+                    if (!isVisible) {
+                        gridState.scrollToItem(idx)
+                    }
+                    kotlinx.coroutines.delay(80)
+                    try {
+                        restoreFocusRequester.requestFocus()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(gridColumns),
             contentPadding = PaddingValues(layoutConfig.contentPadding),
             horizontalArrangement = Arrangement.spacedBy(layoutConfig.itemSpacing),
@@ -221,10 +282,13 @@ fun ChannelList(
                 items = channels,
                 key = { it.url + it.name }
             ) { channel ->
+                val itemKey = channel.url + channel.name
                 ChannelCard(
                     channel = channel,
                     onChannelSelected = onChannelSelected,
                     onToggleFavorite = onToggleFavorite,
+                    onChannelLongClick = onChannelLongClick,
+                    modifier = if (itemKey == lastFocusedKey) Modifier.focusRequester(restoreFocusRequester) else Modifier
                 )
             }
         }
