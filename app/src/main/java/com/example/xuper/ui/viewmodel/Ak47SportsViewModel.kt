@@ -35,6 +35,13 @@ class Ak47SportsViewModel(application: Application) : AndroidViewModel(applicati
     private val _lastFetchTimeString = MutableStateFlow("")
     val lastFetchTimeString: StateFlow<String> = _lastFetchTimeString.asStateFlow()
 
+    var lastFocusedEventId: String? = null
+        private set
+
+    fun setLastFocusedEventId(eventId: String) {
+        lastFocusedEventId = eventId
+    }
+
     init {
         loadEvents(forceRefresh = false)
     }

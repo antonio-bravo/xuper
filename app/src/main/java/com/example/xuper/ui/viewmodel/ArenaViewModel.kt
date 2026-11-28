@@ -28,6 +28,20 @@ class ArenaViewModel : ViewModel() {
     private val _lastFetchTimeString = MutableStateFlow("")
     val lastFetchTimeString: StateFlow<String> = _lastFetchTimeString.asStateFlow()
 
+    var lastFocusedEventKey: String? = null
+        private set
+
+    var hasAutoScrolledToToday: Boolean = false
+        private set
+
+    fun setLastFocusedEventKey(key: String) {
+        lastFocusedEventKey = key
+    }
+
+    fun markAutoScrolledToToday() {
+        hasAutoScrolledToToday = true
+    }
+
     private var lastFetchTime = 0L
     private val CACHE_DURATION = 10 * 60 * 1000L // 10 minutos
 

@@ -36,6 +36,13 @@ class ZicoTvViewModel(application: Application) : AndroidViewModel(application) 
     private val _lastFetchTimeString = MutableStateFlow("")
     val lastFetchTimeString: StateFlow<String> = _lastFetchTimeString.asStateFlow()
 
+    var lastFocusedChannelId: Int? = null
+        private set
+
+    fun setLastFocusedChannelId(channelId: Int) {
+        lastFocusedChannelId = channelId
+    }
+
     init {
         loadChannels(forceRefresh = false)
     }

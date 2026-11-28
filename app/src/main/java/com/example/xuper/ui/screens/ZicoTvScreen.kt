@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +32,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -246,8 +249,28 @@ fun ZicoTvScreen(
             }
         } else {
             val gridColumns = if (isSingleColumn) 1 else if (layoutConfig.isCompact) 1 else layoutConfig.gridColumns
+            val gridState = rememberLazyGridState()
+            val restoreFocusRequester = remember { FocusRequester() }
+            val lastFocusedId = viewModel.lastFocusedChannelId
+
+            LaunchedEffect(selectedChannelForToken, filteredChannels, lastFocusedId) {
+                if (selectedChannelForToken == null && lastFocusedId != null) {
+                    val idx = filteredChannels.indexOfFirst { it.id == lastFocusedId }
+                    if (idx >= 0) {
+                        val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == idx }
+                        if (!isVisible) {
+                            gridState.scrollToItem(idx)
+                        }
+                        kotlinx.coroutines.delay(80)
+                        try {
+                            restoreFocusRequester.requestFocus()
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
 
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(gridColumns),
                 contentPadding = PaddingValues(bottom = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(layoutConfig.itemSpacing),
@@ -257,7 +280,9 @@ fun ZicoTvScreen(
                 items(filteredChannels, key = { it.id }) { channel ->
                     ZicoTvChannelCard(
                         channel = channel,
+                        modifier = if (channel.id == lastFocusedId) Modifier.focusRequester(restoreFocusRequester) else Modifier,
                         onClick = {
+                            viewModel.setLastFocusedChannelId(channel.id)
                             selectedChannelForToken = channel
                             scope.launch {
                                 isGeneratingToken = true
@@ -424,6 +449,7 @@ fun ZicoTvScreen(
 @Composable
 fun ZicoTvChannelCard(
     channel: ZicoTvChannel,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -435,7 +461,7 @@ fun ZicoTvChannelCard(
     )
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused }
             .scale(scale)

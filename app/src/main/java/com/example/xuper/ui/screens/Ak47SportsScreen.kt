@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectableGroup
@@ -30,6 +31,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -255,8 +258,28 @@ fun Ak47SportsScreen(
             }
         } else {
             val gridColumns = if (isSingleColumn) 1 else if (layoutConfig.isCompact) 1 else layoutConfig.gridColumns
+            val gridState = rememberLazyGridState()
+            val restoreFocusRequester = remember { FocusRequester() }
+            val lastFocusedId = viewModel.lastFocusedEventId
+
+            LaunchedEffect(selectedEventForPicker, filteredEvents, lastFocusedId) {
+                if (selectedEventForPicker == null && lastFocusedId != null) {
+                    val idx = filteredEvents.indexOfFirst { it.id == lastFocusedId }
+                    if (idx >= 0) {
+                        val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == idx }
+                        if (!isVisible) {
+                            gridState.scrollToItem(idx)
+                        }
+                        kotlinx.coroutines.delay(80)
+                        try {
+                            restoreFocusRequester.requestFocus()
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
 
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(gridColumns),
                 contentPadding = PaddingValues(bottom = 32.dp),
                 horizontalArrangement = Arrangement.spacedBy(layoutConfig.itemSpacing),
@@ -266,7 +289,11 @@ fun Ak47SportsScreen(
                 items(filteredEvents, key = { it.id }) { event ->
                     Ak47EventCard(
                         event = event,
-                        onClick = { selectedEventForPicker = event }
+                        modifier = if (event.id == lastFocusedId) Modifier.focusRequester(restoreFocusRequester) else Modifier,
+                        onClick = {
+                            viewModel.setLastFocusedEventId(event.id)
+                            selectedEventForPicker = event
+                        }
                     )
                 }
             }
@@ -364,6 +391,7 @@ fun Ak47SportsScreen(
 @Composable
 fun Ak47EventCard(
     event: Ak47Event,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -375,7 +403,7 @@ fun Ak47EventCard(
     )
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused }
             .scale(scale)

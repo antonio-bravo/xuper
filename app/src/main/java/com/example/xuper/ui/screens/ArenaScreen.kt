@@ -566,24 +566,59 @@ fun ArenaScreen(
                 }
             } else {
                 val listState = rememberLazyListState()
-                
-                // Efecto para buscar y scrollear automáticamente al día de hoy
+                val restoreFocusRequester = remember { FocusRequester() }
+                val lastFocusedKey = viewModel.lastFocusedEventKey
+
+                // Solo hacer auto-scroll inicial al día de hoy la primera vez
                 LaunchedEffect(grouped) {
-                    val targetDate = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
-                    var targetIndex = 0
-                    var found = false
-                    
-                    for ((date, dateEvents) in grouped) {
-                        if (date == targetDate) {
-                            found = true
-                            break
+                    if (!viewModel.hasAutoScrolledToToday && lastFocusedKey == null) {
+                        val targetDate = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
+                        var targetIndex = 0
+                        var found = false
+
+                        for ((date, dateEvents) in grouped) {
+                            if (date == targetDate) {
+                                found = true
+                                break
+                            }
+                            targetIndex += 1 + dateEvents.size
                         }
-                        // Cada grupo suma 1 por el stickyHeader + el número de eventos correspondientes
-                        targetIndex += 1 + dateEvents.size
+
+                        if (found) {
+                            listState.scrollToItem(targetIndex)
+                            viewModel.markAutoScrolledToToday()
+                        }
                     }
-                    
-                    if (found) {
-                        listState.scrollToItem(targetIndex)
+                }
+
+                // Restaurar scroll y foco al evento tras cerrar diálogo o salir del reproductor
+                LaunchedEffect(showChannelPicker, showUrlDialog, grouped, lastFocusedKey) {
+                    if (!showChannelPicker && !showUrlDialog && lastFocusedKey != null) {
+                        var flatIndex = 0
+                        var foundIndex = -1
+                        for ((_, dateEvents) in grouped) {
+                            flatIndex += 1 // stickyHeader
+                            for (ev in dateEvents) {
+                                val key = "${ev.date}|${ev.time}|${ev.title}"
+                                if (key == lastFocusedKey) {
+                                    foundIndex = flatIndex
+                                    break
+                                }
+                                flatIndex += 1
+                            }
+                            if (foundIndex >= 0) break
+                        }
+
+                        if (foundIndex >= 0) {
+                            val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == foundIndex }
+                            if (!isVisible) {
+                                listState.scrollToItem(foundIndex)
+                            }
+                            delay(80)
+                            try {
+                                restoreFocusRequester.requestFocus()
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
 
@@ -610,9 +645,13 @@ fun ArenaScreen(
                             }
                         }
 
-                        items(dateEvents) { event ->
-                            ArenaEventRow(event, 
+                        items(dateEvents, key = { "${it.date}|${it.time}|${it.title}" }) { event ->
+                            val eventKey = "${event.date}|${event.time}|${event.title}"
+                            ArenaEventRow(
+                                event = event,
+                                modifier = if (eventKey == lastFocusedKey) Modifier.focusRequester(restoreFocusRequester) else Modifier,
                                 onRowClick = {
+                                    viewModel.setLastFocusedEventKey(eventKey)
                                     selectedEventForPicker = it
                                     showChannelPicker = true
                                 }
@@ -627,7 +666,8 @@ fun ArenaScreen(
 
 @Composable
 fun ArenaEventRow(
-    event: ArenaEvent, 
+    event: ArenaEvent,
+    modifier: Modifier = Modifier,
     onRowClick: (ArenaEvent) -> Unit
 ) {
     var isFocused by remember { mutableStateOf(value = false) }
@@ -641,7 +681,7 @@ fun ArenaEventRow(
     )
 
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused }
             .scale(scale)
