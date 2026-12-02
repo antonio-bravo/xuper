@@ -707,6 +707,7 @@ fun VideoPlayer(
 
     var audioTracks by remember { mutableStateOf<List<AudioTrackOption>>(emptyList()) }
     var isBuffering by remember(currentUrl) { mutableStateOf(true) }
+    var showBufferingOverlay by remember { mutableStateOf(false) }
     var playerError by remember(currentUrl) { mutableStateOf<String?>(null) }
     var retryTrigger by remember { mutableIntStateOf(0) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
@@ -718,6 +719,24 @@ fun VideoPlayer(
     // Reutilizar la misma instancia de ExoPlayer cuando cambie currentUrl (ej. fallback getstream)
     val exoPlayer = remember {
         com.example.xuper.util.ExoPlayerFactory.createPlayer(context)
+    }
+
+    // Evitar que el spinner quede pillado cuando ExoPlayer ya está reproduciendo o listo
+    LaunchedEffect(isBuffering, exoPlayer) {
+        if (isBuffering) {
+            kotlinx.coroutines.delay(350)
+            while (true) {
+                val stillBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING && !exoPlayer.isPlaying
+                showBufferingOverlay = stillBuffering
+                if (!stillBuffering) {
+                    isBuffering = false
+                    break
+                }
+                kotlinx.coroutines.delay(400)
+            }
+        } else {
+            showBufferingOverlay = false
+        }
     }
 
     LaunchedEffect(exoPlayer, mediaItem, retryTrigger) {
@@ -739,8 +758,9 @@ fun VideoPlayer(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 android.util.Log.d("VideoPlayer", "State: $playbackState for $currentUrl")
-                isBuffering = (playbackState == Player.STATE_BUFFERING)
+                isBuffering = (playbackState == Player.STATE_BUFFERING) && !exoPlayer.isPlaying
                 if (playbackState == Player.STATE_READY) {
+                    isBuffering = false
                     playerError = null
                 }
             }
@@ -748,10 +768,16 @@ fun VideoPlayer(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     isBuffering = false
+                    showBufferingOverlay = false
                     playerViewRef?.postDelayed({
                         playerViewRef?.hideController()
                     }, 3000)
                 }
+            }
+
+            override fun onRenderedFirstFrame() {
+                isBuffering = false
+                showBufferingOverlay = false
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -962,7 +988,7 @@ fun VideoPlayer(
         }
 
         // Indicador de buffering centrado
-        if (isBuffering && playerError == null) {
+        if (showBufferingOverlay && playerError == null) {
             Surface(
                 modifier = Modifier.align(Alignment.Center),
                 shape = MaterialTheme.shapes.medium,
