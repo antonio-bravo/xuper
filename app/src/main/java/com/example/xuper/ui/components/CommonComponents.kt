@@ -211,6 +211,33 @@ fun UniversalPlayer(
                         }
                     }
 
+                    // Botón Reproductor Externo
+                    var isExtBtnFocused by remember { mutableStateOf(false) }
+                    val extScale by animateFloatAsState(if (isExtBtnFocused) 1.1f else 1f, label = "extBtnScale")
+                    Surface(
+                        onClick = { PlayerUtils.openInAceStreamApp(context, activeProxy.getStreamUrl(aceId)) },
+                        shape = MaterialTheme.shapes.small,
+                        color = Color.Black.copy(alpha = 0.75f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .onFocusChanged { isExtBtnFocused = it.isFocused }
+                            .scale(extScale)
+                            .border(
+                                width = if (isExtBtnFocused) 2.dp else 0.dp,
+                                color = if (isExtBtnFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                shape = MaterialTheme.shapes.small
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Reproductor externo", modifier = Modifier.size(16.dp), tint = Color.White)
+                            Text("EXT", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
                     // Botón Chromecast / Cast
                     var isCastBtnFocused by remember { mutableStateOf(false) }
                     val castScale by animateFloatAsState(if (isCastBtnFocused) 1.1f else 1f, label = "castBtnScale")

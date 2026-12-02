@@ -212,7 +212,7 @@ fun ZicoTvScreen(
             val restoreFocusRequester = remember { FocusRequester() }
             val lastFocusedId = viewModel.lastFocusedChannelId
 
-            LaunchedEffect(selectedChannelForToken, filteredChannels, lastFocusedId) {
+            LaunchedEffect(selectedChannelForToken) {
                 if (selectedChannelForToken == null && lastFocusedId != null) {
                     val idx = filteredChannels.indexOfFirst { it.id == lastFocusedId }
                     if (idx >= 0) {

@@ -559,7 +559,7 @@ fun ArenaScreen(
                 }
 
                 // Restaurar scroll y foco al evento tras cerrar diálogo o salir del reproductor
-                LaunchedEffect(showChannelPicker, showUrlDialog, grouped, lastFocusedKey) {
+                LaunchedEffect(showChannelPicker, showUrlDialog) {
                     if (!showChannelPicker && !showUrlDialog && lastFocusedKey != null) {
                         var flatIndex = 0
                         var foundIndex = -1

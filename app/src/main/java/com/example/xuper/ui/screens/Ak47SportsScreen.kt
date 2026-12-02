@@ -232,7 +232,7 @@ fun Ak47SportsScreen(
             val restoreFocusRequester = remember { FocusRequester() }
             val lastFocusedId = viewModel.lastFocusedEventId
 
-            LaunchedEffect(selectedEventForPicker, filteredEvents, lastFocusedId) {
+            LaunchedEffect(selectedEventForPicker) {
                 if (selectedEventForPicker == null && lastFocusedId != null) {
                     val idx = filteredEvents.indexOfFirst { it.id == lastFocusedId }
                     if (idx >= 0) {

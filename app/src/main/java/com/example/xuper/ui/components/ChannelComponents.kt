@@ -25,6 +25,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.unit.dp
@@ -41,6 +44,7 @@ fun ChannelCard(
     onChannelLongClick: ((Channel) -> Unit)? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    var longPressHandled by remember { mutableStateOf(false) }
     val layoutConfig = rememberAdaptiveLayoutConfig()
     val isFavorite = channel.isFavorite
     val isAceStream = remember(channel.url) {
@@ -69,6 +73,35 @@ fun ChannelCard(
                 color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
                 shape = MaterialTheme.shapes.medium,
             )
+            .onPreviewKeyEvent { keyEvent ->
+                val native = keyEvent.nativeKeyEvent
+                val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+
+                when {
+                    keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                        onChannelLongClick?.invoke(channel) ?: onToggleFavorite(channel)
+                        true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                        if (native.isLongPress || native.repeatCount >= 2) {
+                            if (!longPressHandled) {
+                                longPressHandled = true
+                                onChannelLongClick?.invoke(channel) ?: onToggleFavorite(channel)
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    keyEvent.type == KeyEventType.KeyUp && isSelectKey && longPressHandled -> {
+                        longPressHandled = false
+                        true
+                    }
+                    else -> false
+                }
+            }
             .combinedClickable(
                 onClick = { onChannelSelected(channel) },
                 onLongClick = { onChannelLongClick?.invoke(channel) ?: onToggleFavorite(channel) },
@@ -218,7 +251,7 @@ fun ChannelList(
 
     if (gridColumns == 1) {
         val listState = rememberLazyListState()
-        LaunchedEffect(isDialogOpen, channels, lastFocusedKey) {
+        LaunchedEffect(isDialogOpen) {
             if (!isDialogOpen && lastFocusedKey != null) {
                 val idx = channels.indexOfFirst { (it.url + it.name) == lastFocusedKey }
                 if (idx >= 0) {
@@ -255,7 +288,7 @@ fun ChannelList(
         }
     } else {
         val gridState = rememberLazyGridState()
-        LaunchedEffect(isDialogOpen, channels, lastFocusedKey) {
+        LaunchedEffect(isDialogOpen) {
             if (!isDialogOpen && lastFocusedKey != null) {
                 val idx = channels.indexOfFirst { (it.url + it.name) == lastFocusedKey }
                 if (idx >= 0) {
