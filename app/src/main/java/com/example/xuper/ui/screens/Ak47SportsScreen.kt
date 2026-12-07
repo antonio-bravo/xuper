@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -36,6 +38,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +73,7 @@ fun Ak47SportsScreen(
     val lastFetchTimeStr by viewModel.lastFetchTimeString.collectAsState()
 
     var selectedEventForPicker by remember { mutableStateOf<Ak47Event?>(null) }
+    var pendingPlaybackDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val categories = remember(events) {
         val groups = events.map { it.group }.distinct().sorted()
@@ -263,6 +269,20 @@ fun Ak47SportsScreen(
                         onClick = {
                             viewModel.setLastFocusedEventId(event.id)
                             selectedEventForPicker = event
+                        },
+                        onLongClick = {
+                            viewModel.setLastFocusedEventId(event.id)
+                            if (event.streams.size == 1) {
+                                val stream = event.streams.first()
+                                val urlToPlay = if (!stream.licenseKey.isNullOrEmpty()) {
+                                    "${stream.url}|license_key=${stream.licenseKey}"
+                                } else {
+                                    stream.url
+                                }
+                                pendingPlaybackDialog = event.title to urlToPlay
+                            } else {
+                                selectedEventForPicker = event
+                            }
                         }
                     )
                 }
@@ -293,18 +313,19 @@ fun Ak47SportsScreen(
 
                     event.streams.forEachIndexed { index, stream ->
                         var isStreamFocused by remember { mutableStateOf(false) }
+                        var streamLongPressHandled by remember { mutableStateOf(false) }
                         val streamScale by animateFloatAsState(if (isStreamFocused) 1.03f else 1f, label = "streamScale")
+                        val urlToPlay = if (!stream.licenseKey.isNullOrEmpty()) {
+                            "${stream.url}|license_key=${stream.licenseKey}"
+                        } else {
+                            stream.url
+                        }
+                        val streamTitle = if (stream.name.isNotEmpty()) "${event.title} - ${stream.name}" else "${event.title} - Opción ${index + 1}"
 
-                        Button(
-                            onClick = {
-                                val urlToPlay = if (!stream.licenseKey.isNullOrEmpty()) {
-                                    "${stream.url}|license_key=${stream.licenseKey}"
-                                } else {
-                                    stream.url
-                                }
-                                selectedEventForPicker = null
-                                onPlayFullScreen?.invoke(urlToPlay)
-                            },
+                        Surface(
+                            shape = ButtonDefaults.shape,
+                            color = if (isStreamFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.primary,
+                            contentColor = if (isStreamFocused) Color.Black else Color.White,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .onFocusChanged { isStreamFocused = it.isFocused }
@@ -313,14 +334,52 @@ fun Ak47SportsScreen(
                                     width = if (isStreamFocused) 3.dp else 0.dp,
                                     color = if (isStreamFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
                                     shape = ButtonDefaults.shape
-                                ),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isStreamFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.primary,
-                                contentColor = if (isStreamFocused) Color.Black else Color.White
-                            )
+                                )
+                                .onPreviewKeyEvent { keyEvent ->
+                                    val native = keyEvent.nativeKeyEvent
+                                    val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                                        native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                                        native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                                    when {
+                                        keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                                            selectedEventForPicker = null
+                                            pendingPlaybackDialog = streamTitle to urlToPlay
+                                            true
+                                        }
+                                        keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                                            if (native.isLongPress || native.repeatCount >= 2) {
+                                                if (!streamLongPressHandled) {
+                                                    streamLongPressHandled = true
+                                                    selectedEventForPicker = null
+                                                    pendingPlaybackDialog = streamTitle to urlToPlay
+                                                }
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        keyEvent.type == KeyEventType.KeyUp && isSelectKey && streamLongPressHandled -> {
+                                            streamLongPressHandled = false
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        selectedEventForPicker = null
+                                        onPlayFullScreen?.invoke(urlToPlay)
+                                    },
+                                    onLongClick = {
+                                        selectedEventForPicker = null
+                                        pendingPlaybackDialog = streamTitle to urlToPlay
+                                    }
+                                )
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -357,15 +416,29 @@ fun Ak47SportsScreen(
             }
         )
     }
+
+    pendingPlaybackDialog?.let { (streamTitle, streamUrl) ->
+        com.example.xuper.ui.components.ChannelPlaybackDialog(
+            title = streamTitle,
+            url = streamUrl,
+            onPlayInternal = { formattedUrl ->
+                onPlayFullScreen?.invoke(formattedUrl)
+            },
+            onDismiss = { pendingPlaybackDialog = null }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Ak47EventCard(
     event: Ak47Event,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    var longPressHandled by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.04f else 1f,
@@ -378,7 +451,38 @@ fun Ak47EventCard(
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused }
             .scale(scale)
-            .clickable { onClick() }
+            .onPreviewKeyEvent { keyEvent ->
+                val native = keyEvent.nativeKeyEvent
+                val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                when {
+                    keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                        (onLongClick ?: onClick).invoke()
+                        true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                        if (native.isLongPress || native.repeatCount >= 2) {
+                            if (!longPressHandled) {
+                                longPressHandled = true
+                                (onLongClick ?: onClick).invoke()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    keyEvent.type == KeyEventType.KeyUp && isSelectKey && longPressHandled -> {
+                        longPressHandled = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { (onLongClick ?: onClick).invoke() }
+            )
             .border(
                 width = if (isFocused) 3.dp else 0.dp,
                 color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,

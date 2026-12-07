@@ -1,9 +1,11 @@
 package com.example.xuper.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import com.example.xuper.ui.components.rememberAdaptiveLayoutConfig
 import com.example.xuper.ui.components.ResponsivePlayer
 import com.example.xuper.ui.components.LoadingIndicator
@@ -25,6 +27,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.animateFloatAsState
@@ -40,7 +45,7 @@ import com.example.xuper.ui.components.UniversalPlayer
 
 import com.example.xuper.util.PlayerUtils
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainTvScreen(
     channels: List<Channel>,
@@ -132,11 +137,8 @@ fun MainTvScreen(
 
         lastWatchedChannel?.let { recent ->
             var isRecentFocused by remember { mutableStateOf(false) }
+            var recentLongPressHandled by remember { mutableStateOf(false) }
             Surface(
-                onClick = {
-                    onChannelFocused(recent.url + recent.name)
-                    onChannelSelected(recent)
-                },
                 shape = MaterialTheme.shapes.small,
                 color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                 contentColor = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer,
@@ -148,6 +150,46 @@ fun MainTvScreen(
                         width = if (isRecentFocused) 2.dp else 0.dp,
                         color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
                         shape = MaterialTheme.shapes.small
+                    )
+                    .onPreviewKeyEvent { keyEvent ->
+                        val native = keyEvent.nativeKeyEvent
+                        val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                            native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                            native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                        when {
+                            keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                                onChannelFocused(recent.url + recent.name)
+                                showPlayerDialog = recent
+                                true
+                            }
+                            keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                                if (native.isLongPress || native.repeatCount >= 2) {
+                                    if (!recentLongPressHandled) {
+                                        recentLongPressHandled = true
+                                        onChannelFocused(recent.url + recent.name)
+                                        showPlayerDialog = recent
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            keyEvent.type == KeyEventType.KeyUp && isSelectKey && recentLongPressHandled -> {
+                                recentLongPressHandled = false
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .combinedClickable(
+                        onClick = {
+                            onChannelFocused(recent.url + recent.name)
+                            onChannelSelected(recent)
+                        },
+                        onLongClick = {
+                            onChannelFocused(recent.url + recent.name)
+                            showPlayerDialog = recent
+                        }
                     )
             ) {
                 Row(

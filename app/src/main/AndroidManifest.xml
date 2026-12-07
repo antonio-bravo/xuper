@@ -7,6 +7,14 @@
 
     <queries>
         <package android:name="org.acestream.media" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/x-mpegurl" />
+        </intent>
     </queries>
 
     <!-- Leanback is false to support both Mobile and TV -->

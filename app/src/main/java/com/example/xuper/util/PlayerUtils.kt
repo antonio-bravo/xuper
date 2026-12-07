@@ -194,6 +194,97 @@ object PlayerUtils {
         }
     }
 
+    data class ExternalPlayerApp(
+        val label: String,
+        val packageName: String,
+        val activityName: String
+    )
+
+    fun getInstalledVideoPlayers(context: Context): List<ExternalPlayerApp> {
+        val pm = context.packageManager
+        val ownPackage = context.packageName
+        val probes = listOf(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType("http://example.com/stream.m3u8".toUri(), "application/x-mpegurl")
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType("http://example.com/video.mp4".toUri(), "video/*")
+            }
+        )
+        val seenPackages = LinkedHashSet<String>()
+        val result = mutableListOf<ExternalPlayerApp>()
+        for (probe in probes) {
+            val activities = try {
+                pm.queryIntentActivities(probe, 0)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            for (info in activities) {
+                val activityInfo = info.activityInfo ?: continue
+                val pkg = activityInfo.packageName ?: continue
+                if (pkg == ownPackage || !seenPackages.add(pkg)) continue
+                val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                result.add(
+                    ExternalPlayerApp(
+                        label = label,
+                        packageName = pkg,
+                        activityName = activityInfo.name
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun openInExternalPlayer(
+        context: Context,
+        url: String,
+        title: String? = null,
+        packageName: String? = null,
+        activityName: String? = null,
+        chooserTitle: String = "Reproducir con..."
+    ) {
+        val rawUrl = url.trim()
+        val mimeType = if (rawUrl.contains(".m3u8", ignoreCase = true) || rawUrl.contains("/ace/", ignoreCase = true)) {
+            "application/x-mpegurl"
+        } else {
+            "video/*"
+        }
+        val baseIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(rawUrl.toUri(), mimeType)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!title.isNullOrBlank()) {
+                putExtra("title", title)
+                putExtra(Intent.EXTRA_TITLE, title)
+            }
+        }
+
+        if (!packageName.isNullOrBlank()) {
+            try {
+                val targeted = Intent(baseIntent).apply {
+                    if (!activityName.isNullOrBlank()) {
+                        setClassName(packageName, activityName)
+                    } else {
+                        setPackage(packageName)
+                    }
+                }
+                context.startActivity(targeted)
+                return
+            } catch (_: Exception) {
+                // Fall back to chooser if direct launch fails
+            }
+        }
+
+        try {
+            val chooser = Intent.createChooser(baseIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            Toast.makeText(context, "No hay reproductor externo disponible", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun openAsGenericVideo(context: Context, url: String) {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(url.toUri(), "video/*")

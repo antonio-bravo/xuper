@@ -1,5 +1,7 @@
 package com.example.xuper.ui.components
 
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
@@ -40,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +92,8 @@ fun UniversalPlayer(
     val activity = context as? ComponentActivity
     val aceStreamManager = remember { com.example.xuper.data.AceStreamManager(context) }
     var isControlsVisible by remember { mutableStateOf(true) }
+    var showPlaybackMenu by remember { mutableStateOf(false) }
+    var longPressKeyHandled by remember { mutableStateOf(false) }
 
     // Auto-ocultar la barra superior tras 3.5s para dejar la imagen limpia
     LaunchedEffect(isControlsVisible) {
@@ -117,7 +124,38 @@ fun UniversalPlayer(
             aceStreamManager.getFormattedUrlForProxy(url, activeProxy)
         }
 
-        Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                        native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                        native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                    when {
+                        keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                            showPlaybackMenu = true
+                            true
+                        }
+                        keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                            if (native.isLongPress || native.repeatCount >= 2) {
+                                if (!longPressKeyHandled) {
+                                    longPressKeyHandled = true
+                                    showPlaybackMenu = true
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        keyEvent.type == KeyEventType.KeyUp && isSelectKey && longPressKeyHandled -> {
+                            longPressKeyHandled = false
+                            true
+                        }
+                        else -> false
+                    }
+                }
+        ) {
             VideoPlayer(
                 url = hlsUrl,
                 modifier = Modifier.fillMaxSize(),
@@ -132,7 +170,8 @@ fun UniversalPlayer(
                 onFullScreen = onFullScreen,
                 registerBackHandler = registerBackHandler,
                 onCloseFullScreen = onCloseFullScreen,
-                onControllerVisibilityChanged = { visible -> isControlsVisible = visible }
+                onControllerVisibilityChanged = { visible -> isControlsVisible = visible },
+                onLongPress = { showPlaybackMenu = true }
             )
 
             // Overlay superior con stats, selector de proxy, botón Fullscreen y botón Cast
@@ -348,11 +387,52 @@ fun UniversalPlayer(
                     )
                 }
             }
+            if (showPlaybackMenu) {
+                ChannelPlaybackDialog(
+                    title = channelTitle ?: "Canal actual",
+                    url = url,
+                    onPlayInternal = {
+                        activeProxy = aceStreamManager.getSelectedProxy()
+                    },
+                    onDismiss = { showPlaybackMenu = false }
+                )
+            }
         }
     } else if (url.startsWith("http") && (url.contains(".html") || url.contains("php") || (!url.contains("m3u8") && !url.contains("mp4") && !url.contains("mkv") && !url.contains("ts")))) {
         WebPlayer(url = url, modifier = modifier)
     } else {
-        Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { keyEvent ->
+                    val native = keyEvent.nativeKeyEvent
+                    val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                        native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                        native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                    when {
+                        keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                            showPlaybackMenu = true
+                            true
+                        }
+                        keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                            if (native.isLongPress || native.repeatCount >= 2) {
+                                if (!longPressKeyHandled) {
+                                    longPressKeyHandled = true
+                                    showPlaybackMenu = true
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        keyEvent.type == KeyEventType.KeyUp && isSelectKey && longPressKeyHandled -> {
+                            longPressKeyHandled = false
+                            true
+                        }
+                        else -> false
+                    }
+                }
+        ) {
             VideoPlayer(
                 url = url,
                 modifier = Modifier.fillMaxSize(),
@@ -361,7 +441,8 @@ fun UniversalPlayer(
                 onFullScreen = onFullScreen,
                 registerBackHandler = registerBackHandler,
                 onCloseFullScreen = onCloseFullScreen,
-                onControllerVisibilityChanged = { visible -> isControlsVisible = visible }
+                onControllerVisibilityChanged = { visible -> isControlsVisible = visible },
+                onLongPress = { showPlaybackMenu = true }
             )
 
             // Botones de control para reproductores estándar
@@ -477,6 +558,15 @@ fun UniversalPlayer(
                         onNextChannel = onNextChannel
                     )
                 }
+            }
+
+            if (showPlaybackMenu) {
+                ChannelPlaybackDialog(
+                    title = channelTitle ?: "Canal actual",
+                    url = url,
+                    onPlayInternal = { showPlaybackMenu = false },
+                    onDismiss = { showPlaybackMenu = false }
+                )
             }
         }
     }
@@ -656,7 +746,8 @@ fun VideoPlayer(
     onFullScreen: (() -> Unit)? = null,
     registerBackHandler: Boolean = false,
     onCloseFullScreen: (() -> Unit)? = null,
-    onControllerVisibilityChanged: ((Boolean) -> Unit)? = null
+    onControllerVisibilityChanged: ((Boolean) -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -870,6 +961,20 @@ fun VideoPlayer(
                     if (onFullScreen != null) {
                         setFullscreenButtonClickListener { _ ->
                             onFullScreen.invoke()
+                        }
+                    }
+                    if (onLongPress != null) {
+                        val gestureDetector = GestureDetector(
+                            context,
+                            object : GestureDetector.SimpleOnGestureListener() {
+                                override fun onLongPress(e: MotionEvent) {
+                                    onLongPress()
+                                }
+                            }
+                        )
+                        setOnTouchListener { _, event ->
+                            gestureDetector.onTouchEvent(event)
+                            false
                         }
                     }
                     layoutParams = FrameLayout.LayoutParams(

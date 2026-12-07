@@ -54,6 +54,10 @@ fun ChannelPlaybackDialog(
     val isAcestream = remember(url) { PlayerUtils.isAceStreamUrl(url) }
     val aceManager = remember { AceStreamManager(context) }
     val proxies = remember { aceManager.getProxies() }
+    val installedPlayers = remember(context) {
+        PlayerUtils.getInstalledVideoPlayers(context)
+            .filter { it.packageName != "org.acestream.media" }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -214,56 +218,136 @@ fun ChannelPlaybackDialog(
                     }
                 }
 
-                var isExtFocused by remember { mutableStateOf(false) }
-                val extScale by animateFloatAsState(if (isExtFocused) 1.05f else 1f, label = "extScale")
-                Button(
+                Text(
+                    "Reproducir usando:",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                if (isAcestream) {
+                    var isExtFocused by remember { mutableStateOf(false) }
+                    val extScale by animateFloatAsState(if (isExtFocused) 1.05f else 1f, label = "extScale")
+                    Button(
+                        onClick = {
+                            val rawUrl = url.trim()
+                            val aceId = PlayerUtils.getAceId(rawUrl)
+                            val currentProxy = aceManager.getSelectedProxy()
+                            PlayerUtils.openInAceStreamApp(
+                                context,
+                                if (aceId.isNotEmpty()) currentProxy.getStreamUrl(aceId) else rawUrl
+                            )
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isExtFocused = it.isFocused }
+                            .scale(extScale)
+                            .border(
+                                width = if (isExtFocused) 3.dp else 0.dp,
+                                color = if (isExtFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                shape = ButtonDefaults.shape
+                            ),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isExtFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = if (isExtFocused) Color.Black else Color.White
+                        )
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.Start, modifier = Modifier.weight(1f)) {
+                            Text("AceStream Engine", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Abrir en app oficial AceStream",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isExtFocused) Color.DarkGray else Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                }
+
+                installedPlayers.forEach { app ->
+                    var isAppFocused by remember { mutableStateOf(false) }
+                    val appScale by animateFloatAsState(if (isAppFocused) 1.03f else 1f, label = "appScale_${app.packageName}")
+                    Button(
+                        onClick = {
+                            val rawUrl = url.trim()
+                            val aceId = PlayerUtils.getAceId(rawUrl)
+                            val targetUrl = if (aceId.isNotEmpty()) {
+                                aceManager.getSelectedProxy().getStreamUrl(aceId)
+                            } else {
+                                rawUrl
+                            }
+                            PlayerUtils.openInExternalPlayer(
+                                context = context,
+                                url = targetUrl,
+                                title = title,
+                                packageName = app.packageName,
+                                activityName = app.activityName
+                            )
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isAppFocused = it.isFocused }
+                            .scale(appScale)
+                            .border(
+                                width = if (isAppFocused) 3.dp else 0.dp,
+                                color = if (isAppFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                shape = ButtonDefaults.shape
+                            ),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isAppFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (isAppFocused) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = app.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                var isChooserFocused by remember { mutableStateOf(false) }
+                val chooserScale by animateFloatAsState(if (isChooserFocused) 1.03f else 1f, label = "chooserScale")
+                OutlinedButton(
                     onClick = {
                         val rawUrl = url.trim()
                         val aceId = PlayerUtils.getAceId(rawUrl)
-
-                        if (aceId.isNotEmpty()) {
-                            val currentProxy = aceManager.getSelectedProxy()
-                            PlayerUtils.openInAceStreamApp(context, currentProxy.getStreamUrl(aceId))
+                        val targetUrl = if (aceId.isNotEmpty()) {
+                            aceManager.getSelectedProxy().getStreamUrl(aceId)
                         } else {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(rawUrl.toUri(), "video/*")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            try {
-                                context.startActivity(intent)
-                            } catch (_: Exception) {
-                                Intent.createChooser(intent, "Open with...").apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    context.startActivity(this)
-                                }
-                            }
+                            rawUrl
                         }
+                        PlayerUtils.openInExternalPlayer(
+                            context = context,
+                            url = targetUrl,
+                            title = title
+                        )
                         onDismiss()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { isExtFocused = it.isFocused }
-                        .scale(extScale)
+                        .onFocusChanged { isChooserFocused = it.isFocused }
+                        .scale(chooserScale)
                         .border(
-                            width = if (isExtFocused) 3.dp else 0.dp,
-                            color = if (isExtFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            width = if (isChooserFocused) 3.dp else 0.dp,
+                            color = if (isChooserFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
                             shape = ButtonDefaults.shape
                         ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isExtFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isExtFocused) Color.Black else Color.White
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isChooserFocused) com.example.xuper.ui.theme.FocusBackground else Color.Transparent,
+                        contentColor = if (isChooserFocused) Color.Black else MaterialTheme.colorScheme.onSurface
                     )
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Column(horizontalAlignment = Alignment.Start) {
-                        Text(stringResourceAI("external_player"), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Abrir en app externa (AceStream)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isExtFocused) Color.DarkGray else Color.White.copy(alpha = 0.7f)
-                        )
-                    }
+                    Text(
+                        if (installedPlayers.isEmpty()) stringResourceAI("external_player") else "Elegir otra app...",
+                        style = MaterialTheme.typography.titleSmall
+                    )
                 }
 
                 if (isFavorite != null && onToggleFavorite != null) {

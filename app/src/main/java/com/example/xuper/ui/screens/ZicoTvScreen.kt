@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -37,6 +39,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -343,18 +348,11 @@ fun ZicoTvScreen(
                         val extScale by animateFloatAsState(if (isExtFocused) 1.03f else 1f, label = "extScale")
                         Button(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(info.streamUrl.toUri(), "video/*")
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                try {
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    Intent.createChooser(intent, "Abrir con...").apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(this)
-                                    }
-                                }
+                                com.example.xuper.util.PlayerUtils.openInExternalPlayer(
+                                    context = context,
+                                    url = info.streamUrl,
+                                    title = channel.name
+                                )
                                 selectedChannelForToken = null
                                 generatedTokenInfo = null
                             },
@@ -406,13 +404,16 @@ fun ZicoTvScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ZicoTvChannelCard(
     channel: ZicoTvChannel,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    var longPressHandled by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.04f else 1f,
@@ -425,7 +426,38 @@ fun ZicoTvChannelCard(
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused }
             .scale(scale)
-            .clickable { onClick() }
+            .onPreviewKeyEvent { keyEvent ->
+                val native = keyEvent.nativeKeyEvent
+                val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                when {
+                    keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                        (onLongClick ?: onClick).invoke()
+                        true
+                    }
+                    keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                        if (native.isLongPress || native.repeatCount >= 2) {
+                            if (!longPressHandled) {
+                                longPressHandled = true
+                                (onLongClick ?: onClick).invoke()
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    keyEvent.type == KeyEventType.KeyUp && isSelectKey && longPressHandled -> {
+                        longPressHandled = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { (onLongClick ?: onClick).invoke() }
+            )
             .border(
                 width = if (isFocused) 3.dp else 0.dp,
                 color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
