@@ -143,7 +143,7 @@ fun SportsHubScreen(
                         onValueChange = { sportsSearchQuery = it },
                         placeholder = {
                             Text(
-                                "Buscar partido, equipo o canal...",
+                                "Buscar partido, equipo, canal o #número...",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         },

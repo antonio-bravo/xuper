@@ -84,9 +84,14 @@ fun ZicoTvScreen(
     }
 
     val filteredChannels = remember(channels, selectedCategory, searchQuery) {
+        val trimmedQuery = searchQuery.trim()
+        val numericQuery = trimmedQuery.removePrefix("#")
         channels.filter { channel ->
             val matchesCategory = (selectedCategory == "Todos" || channel.group == selectedCategory)
-            val matchesSearch = (searchQuery.isEmpty() || channel.name.contains(searchQuery, ignoreCase = true))
+            val matchesSearch = trimmedQuery.isEmpty() ||
+                channel.name.contains(trimmedQuery, ignoreCase = true) ||
+                (numericQuery.isNotEmpty() && channel.id.toString().contains(numericQuery, ignoreCase = true)) ||
+                "#${channel.id}".contains(trimmedQuery, ignoreCase = true)
             matchesCategory && matchesSearch
         }
     }
@@ -477,17 +482,21 @@ fun ZicoTvChannelCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .widthIn(min = 52.dp)
+                    .heightIn(min = 46.dp)
                     .background(
                         color = if (isFocused) Color.Black.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
                         shape = MaterialTheme.shapes.small
-                    ),
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "#${channel.id}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     color = if (isFocused) Color.Black else MaterialTheme.colorScheme.primary
                 )
             }
@@ -502,12 +511,14 @@ fun ZicoTvChannelCard(
                         fontWeight = FontWeight.Bold,
                         color = if (isFocused) Color.Black else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
                         modifier = Modifier
-                            .weight(1f, fill = false)
+                            .fillMaxWidth()
                             .basicMarquee(
                                 iterations = Int.MAX_VALUE,
-                                repeatDelayMillis = 1200
+                                repeatDelayMillis = 800,
+                                initialDelayMillis = 400
                             )
                     )
                 }
