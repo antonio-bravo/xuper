@@ -20,6 +20,11 @@ data class ZicoTvChannel(
     val logoUrl: String? = null
 )
 
+data class ZicoTvStreamSource(
+    val label: String,
+    val url: String
+)
+
 data class ZicoTvTokenInfo(
     val channelId: Int,
     val channelName: String,
@@ -27,7 +32,8 @@ data class ZicoTvTokenInfo(
     val streamUrl: String,
     val cdn: String,
     val ttlSeconds: Long,
-    val expiresAtMillis: Long
+    val expiresAtMillis: Long,
+    val sources: List<ZicoTvStreamSource> = emptyList()
 ) {
     val isExpired: Boolean
         get() = System.currentTimeMillis() >= (expiresAtMillis - 120_000) // Renovar 2 min antes
@@ -37,7 +43,7 @@ class ZicoTvManager(private val context: Context) {
 
     companion object {
         private const val TAG = "ZicoTvManager"
-        private const val BASE_URL = "https://bp.zicotv.cc"
+        private val BASE_URLS = listOf("https://bp.zicotv.cc", "https://zicotvhd.xyz")
         private const val USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
 
         val CANALES_FIJOS = mapOf(
@@ -84,6 +90,11 @@ class ZicoTvManager(private val context: Context) {
     private val cachedTokens = ConcurrentHashMap<Int, ZicoTvTokenInfo>()
     private val cachedChannels = ConcurrentHashMap<Int, ZicoTvChannel>()
     private var lastChannelsUpdateMillis: Long = 0
+    @Volatile
+    private var preferredBaseUrl: String = BASE_URLS.first()
+
+    private fun orderedBaseUrls(): List<String> =
+        listOf(preferredBaseUrl) + BASE_URLS.filter { it != preferredBaseUrl }
 
     suspend fun fetchChannels(forceRefresh: Boolean = false): List<ZicoTvChannel> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -96,48 +107,53 @@ class ZicoTvManager(private val context: Context) {
             channels[id] = channel
         }
 
-        try {
-            val url = URL("$BASE_URL/api/v1/events")
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                connectTimeout = 10000
-                readTimeout = 10000
-            }
+        for (baseUrl in orderedBaseUrls()) {
+            try {
+                val url = URL("$baseUrl/api/v1/events")
+                val connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
 
-            if (connection.responseCode == 200) {
-                val responseStr = connection.inputStream.bufferedReader().use { it.readText() }
-                val rootObj = JSONObject(responseStr)
-                val eventsArr = rootObj.optJSONArray("data")
-                if (eventsArr != null) {
-                    for (i in 0 until eventsArr.length()) {
-                        val ev = eventsArr.getJSONObject(i)
-                        val sportCat = ev.optString("sport_category", "Eventos").lowercase().replaceFirstChar { it.uppercase() }
-                        val title = ev.optString("title", "")
-                        val sourcesArr = ev.optJSONArray("sources")
-                        if (sourcesArr != null) {
-                            for (j in 0 until sourcesArr.length()) {
-                                val src = sourcesArr.getJSONObject(j)
-                                if (src.optString("source") == "own") {
-                                    val cid = src.optInt("channel_id", -1)
-                                    val cname = src.optString("name", "Canal $cid")
-                                    if (cid > 0) {
-                                        val fullName = if (title.isNotEmpty() && title != cname) "$cname - $title" else cname
-                                        if (!channels.containsKey(cid)) {
-                                            channels[cid] = ZicoTvChannel(cid, fullName, sportCat)
+                if (connection.responseCode == 200) {
+                    val responseStr = connection.inputStream.bufferedReader().use { it.readText() }
+                    connection.disconnect()
+                    val rootObj = JSONObject(responseStr)
+                    val eventsArr = rootObj.optJSONArray("data")
+                    if (eventsArr != null) {
+                        for (i in 0 until eventsArr.length()) {
+                            val ev = eventsArr.getJSONObject(i)
+                            val sportCat = ev.optString("sport_category", "Eventos").lowercase().replaceFirstChar { it.uppercase() }
+                            val title = ev.optString("title", "")
+                            val sourcesArr = ev.optJSONArray("sources")
+                            if (sourcesArr != null) {
+                                for (j in 0 until sourcesArr.length()) {
+                                    val src = sourcesArr.getJSONObject(j)
+                                    if (src.optString("source") == "own") {
+                                        val cid = src.optInt("channel_id", -1)
+                                        val cname = src.optString("name", "Canal $cid")
+                                        if (cid > 0) {
+                                            val fullName = if (title.isNotEmpty() && title != cname) "$cname - $title" else cname
+                                            if (!channels.containsKey(cid)) {
+                                                channels[cid] = ZicoTvChannel(cid, fullName, sportCat)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                    preferredBaseUrl = baseUrl
+                    break
                 }
+                connection.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "No se pudieron obtener eventos dinámicos de ZicoTV ($baseUrl): ${e.message}")
             }
-            connection.disconnect()
-        } catch (e: Exception) {
-            Log.w(TAG, "No se pudieron obtener eventos dinámicos de ZicoTV: ${e.message}")
         }
 
         cachedChannels.clear()
@@ -156,7 +172,23 @@ class ZicoTvManager(private val context: Context) {
             return@withContext cached
         }
 
-        val playerUrlStr = "$BASE_URL/api/player/$channelId"
+        var lastError: Exception? = null
+        for (baseUrl in orderedBaseUrls()) {
+            try {
+                val tokenInfo = fetchTokenFromBaseUrl(baseUrl, channelId)
+                preferredBaseUrl = baseUrl
+                cachedTokens[channelId] = tokenInfo
+                return@withContext tokenInfo
+            } catch (e: Exception) {
+                Log.w(TAG, "Fallo obteniendo token en $baseUrl para canal $channelId: ${e.message}")
+                lastError = e
+            }
+        }
+        throw lastError ?: Exception("No se pudo obtener token de ZicoTV para el canal $channelId")
+    }
+
+    private fun fetchTokenFromBaseUrl(baseUrl: String, channelId: Int): ZicoTvTokenInfo {
+        val playerUrlStr = "$baseUrl/api/player/$channelId"
         val playerUrl = URL(playerUrlStr)
         val playerConn = (playerUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -188,12 +220,12 @@ class ZicoTvManager(private val context: Context) {
             throw Exception("Ruta de renovación inválida en ZicoTV")
         }
 
-        val renewUrl = URL("$BASE_URL$renewPath")
+        val renewUrl = URL("$baseUrl$renewPath")
         val renewConn = (renewUrl.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Referer", playerUrlStr)
-            setRequestProperty("Origin", BASE_URL)
+            setRequestProperty("Origin", baseUrl)
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
             connectTimeout = 10000
@@ -220,22 +252,24 @@ class ZicoTvManager(private val context: Context) {
         val responseObj = JSONObject(renewResponseStr)
         val sourcesArr = responseObj.optJSONArray("sources") ?: throw Exception("Sin fuentes activas para canal $channelId")
 
-        var chosenStreamUrl = ""
-        var chosenCdn = "CDN"
+        val visibleSources = mutableListOf<ZicoTvStreamSource>()
+        val hiddenSources = mutableListOf<ZicoTvStreamSource>()
         for (i in 0 until sourcesArr.length()) {
             val src = sourcesArr.getJSONObject(i)
             val locked = src.optBoolean("locked", false)
+            val hidden = src.optBoolean("hidden", false)
             val urlStr = src.optString("url", "")
+            val labelStr = src.optString("label", "CDN ${i + 1}").ifBlank { "CDN ${i + 1}" }
             if (!locked && urlStr.isNotEmpty()) {
-                chosenStreamUrl = urlStr
-                chosenCdn = src.optString("label", "CDN")
-                break
+                val entry = ZicoTvStreamSource(label = labelStr, url = urlStr)
+                if (hidden) hiddenSources.add(entry) else visibleSources.add(entry)
             }
         }
-
-        if (chosenStreamUrl.isEmpty()) {
-            throw Exception("Todas las fuentes del canal $channelId están bloqueadas o vacías")
-        }
+        val availableSources = visibleSources + hiddenSources
+        val primarySource = availableSources.firstOrNull()
+            ?: throw Exception("Todas las fuentes del canal $channelId están bloqueadas o vacías")
+        val chosenStreamUrl = primarySource.url
+        val chosenCdn = primarySource.label
 
         val ttlSeconds = responseObj.optLong("ttl", 10800L) // 3 horas por defecto
         val expiresAtMillis = System.currentTimeMillis() + (ttlSeconds * 1000L)
@@ -254,12 +288,12 @@ class ZicoTvManager(private val context: Context) {
             streamUrl = chosenStreamUrl,
             cdn = chosenCdn,
             ttlSeconds = ttlSeconds,
-            expiresAtMillis = expiresAtMillis
+            expiresAtMillis = expiresAtMillis,
+            sources = availableSources
         )
 
-        cachedTokens[channelId] = tokenInfo
-        Log.d(TAG, "Token ZicoTV (3h) generado para $channelName: ttl=${ttlSeconds}s, url=$chosenStreamUrl")
-        return@withContext tokenInfo
+        Log.d(TAG, "Token ZicoTV (3h) generado para $channelName ($baseUrl): ttl=${ttlSeconds}s, url=$chosenStreamUrl")
+        return tokenInfo
     }
 
     fun clearCache() {

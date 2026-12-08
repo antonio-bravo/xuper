@@ -812,10 +812,10 @@ fun VideoPlayer(
         com.example.xuper.util.ExoPlayerFactory.createPlayer(context)
     }
 
-    // Evitar que el spinner quede pillado cuando ExoPlayer ya está reproduciendo o listo
+    // Evitar que el spinner aparezca en microcortes (<1s) o quede pillado cuando ExoPlayer ya está reproduciendo
     LaunchedEffect(isBuffering, exoPlayer) {
         if (isBuffering) {
-            kotlinx.coroutines.delay(350)
+            kotlinx.coroutines.delay(1000)
             while (true) {
                 val stillBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING && !exoPlayer.isPlaying
                 showBufferingOverlay = stillBuffering

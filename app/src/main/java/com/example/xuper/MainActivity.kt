@@ -486,9 +486,17 @@ fun XuperApp() {
             onNextChannel = if (canZap) ({ appState.playAdjacentChannel(1) }) else null,
             onRefreshStreamUrl = zicoInfo?.let { info ->
                 suspend {
-                    val refreshed = zicoTvViewModel.getStreamToken(info.channelId, forceRefresh = true)
-                    appState.playZicoChannelFullScreen(refreshed)
-                    refreshed.streamUrl
+                    val currentIdx = info.sources.indexOfFirst { it.url == appState.fullScreenUrl }
+                    if (currentIdx >= 0 && currentIdx + 1 < info.sources.size && !info.isExpired) {
+                        val nextSource = info.sources[currentIdx + 1]
+                        val switched = info.copy(streamUrl = nextSource.url, cdn = nextSource.label)
+                        appState.playZicoChannelFullScreen(switched)
+                        switched.streamUrl
+                    } else {
+                        val refreshed = zicoTvViewModel.getStreamToken(info.channelId, forceRefresh = true)
+                        appState.playZicoChannelFullScreen(refreshed)
+                        refreshed.streamUrl
+                    }
                 }
             },
             autoRefreshBeforeExpiryMs = refreshBeforeExpiryMs,

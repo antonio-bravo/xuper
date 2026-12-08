@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 
 /**
  * Factory optimizado para crear instancias de ExoPlayer
@@ -55,9 +56,10 @@ object ExoPlayerFactory {
             .setReadTimeoutMs(30_000)    // 30 segundos
             .setAllowCrossProtocolRedirects(true)
 
-        // Media Source Factory
+        // Media Source Factory con mayor tolerancia a errores transitorios de CDN
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
 
         // Construir ExoPlayer
         return ExoPlayer.Builder(context)
@@ -87,12 +89,12 @@ object ExoPlayerFactory {
                     C.DEFAULT_BUFFER_SEGMENT_SIZE
                 )
             )
-            // Buffer mínimo antes de empezar (3 segundos)
+            // Buffer amplio para evitar microcortes en HLS en directo manteniendo inicio rápido
             .setBufferDurationsMs(
-                3_000,   // minBufferMs - Mínimo para empezar
-                15_000,  // maxBufferMs - Máximo en memoria
-                1_500,   // bufferForPlaybackMs - Para empezar reproducción
-                2_000    // bufferForPlaybackAfterRebufferMs - Después de rebuffering
+                12_000,  // minBufferMs - Mantener al menos 12s en buffer
+                35_000,  // maxBufferMs - Máximo en memoria
+                1_500,   // bufferForPlaybackMs - Inicio rápido (1.5s)
+                3_000    // bufferForPlaybackAfterRebufferMs - Recuperación estable tras rebuffer
             )
             // Priorizar playback sobre buffering
             .setPrioritizeTimeOverSizeThresholds(true)

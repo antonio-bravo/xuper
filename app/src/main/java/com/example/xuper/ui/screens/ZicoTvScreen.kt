@@ -275,6 +275,12 @@ fun ZicoTvScreen(
 
     // Diálogo de Token y Reproducción
     selectedChannelForToken?.let { channel ->
+        var selectedCdnIndex by remember(generatedTokenInfo) { mutableIntStateOf(0) }
+        val activeInfo = generatedTokenInfo?.let { info ->
+            val src = info.sources.getOrNull(selectedCdnIndex)
+            if (src != null) info.copy(streamUrl = src.url, cdn = src.label) else info
+        }
+
         AlertDialog(
             onDismissRequest = {
                 selectedChannelForToken = null
@@ -295,7 +301,7 @@ fun ZicoTvScreen(
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Text("Extrayendo token HLS nativo de 3 horas...", style = MaterialTheme.typography.bodyMedium)
                         }
-                    } else generatedTokenInfo?.let { info ->
+                    } else activeInfo?.let { info ->
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f),
@@ -309,13 +315,57 @@ fun ZicoTvScreen(
                                 Text("Caduca: ${timeFormat.format(java.util.Date(info.expiresAtMillis))}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                             }
                         }
+
+                        if (info.sources.size > 1) {
+                            Text(
+                                "Servidor / CDN (${info.sources.size} disponibles):",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                info.sources.forEachIndexed { idx, source ->
+                                    val isCdnSelected = idx == selectedCdnIndex
+                                    var isCdnFocused by remember { mutableStateOf(false) }
+                                    Surface(
+                                        selected = isCdnSelected,
+                                        onClick = { selectedCdnIndex = idx },
+                                        shape = MaterialTheme.shapes.small,
+                                        color = when {
+                                            isCdnSelected -> com.example.xuper.ui.theme.SelectionIndicator
+                                            isCdnFocused -> com.example.xuper.ui.theme.FocusBackground
+                                            else -> MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        modifier = Modifier
+                                            .onFocusChanged { isCdnFocused = it.isFocused }
+                                            .border(
+                                                width = if (isCdnFocused) 2.dp else 0.dp,
+                                                color = if (isCdnFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                                shape = MaterialTheme.shapes.small
+                                            )
+                                    ) {
+                                        Text(
+                                            text = source.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCdnSelected || isCdnFocused) Color.Black else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             },
             containerColor = MaterialTheme.colorScheme.surface,
             confirmButton = {
                 Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    generatedTokenInfo?.let { info ->
+                    activeInfo?.let { info ->
                         // Botón: Reproductor Interno
                         var isIntFocused by remember { mutableStateOf(false) }
                         val intScale by animateFloatAsState(if (isIntFocused) 1.03f else 1f, label = "intScale")
