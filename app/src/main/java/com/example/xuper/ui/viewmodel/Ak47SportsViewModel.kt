@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.xuper.data.Ak47Event
 import com.example.xuper.data.Ak47SportsManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,18 +44,26 @@ class Ak47SportsViewModel(application: Application) : AndroidViewModel(applicati
         lastFocusedEventId = eventId
     }
 
+    private var loadJob: Job? = null
+
     init {
         loadEvents(forceRefresh = false)
     }
 
     fun loadEvents(forceRefresh: Boolean = false) {
-        viewModelScope.launch {
+        if (!forceRefresh && _isLoading.value) return
+        if (forceRefresh) {
+            loadJob?.cancel()
+        }
+        loadJob = viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
             try {
                 val list = ak47Manager.fetchEvents(forceRefresh)
                 _events.value = list
                 _lastFetchTimeString.value = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _errorMessage.value = "Error cargando eventos de AK47Sports: ${e.message}"
             } finally {

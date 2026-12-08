@@ -7,13 +7,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -112,45 +116,49 @@ class Ak47SportsManager(private val context: Context) {
     private val cachedEvents = ConcurrentHashMap<String, Ak47Event>()
     private var lastFetchTimeMillis: Long = 0
 
-    private suspend fun getBaseServer(): String = withContext(Dispatchers.IO) {
-        activeBaseServer?.let { return@withContext it }
+    private val httpClient by lazy {
+        NetworkClient.defaultClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private suspend fun getBaseServer(forceRefresh: Boolean = false): String = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            activeBaseServer?.let { return@withContext it }
+        }
 
         try {
-            val url = URL(FIREBASE_CONFIG_URL)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 11; Pixel 5 Build/RD2A.210905.003)")
-                connectTimeout = 8000
-                readTimeout = 8000
-                doOutput = true
-            }
-
             val payload = JSONObject().apply {
                 put("appId", "1:987682933046:android:b0d2f52255416b34cb0b97")
                 put("appInstanceId", "12345678901234567890123456789012")
             }.toString()
 
-            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload); it.flush() }
+            val request = Request.Builder()
+                .url(FIREBASE_CONFIG_URL)
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 11; Pixel 5 Build/RD2A.210905.003)")
+                .build()
 
-            if (conn.responseCode == 200) {
-                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                val jsonObj = JSONObject(responseText)
-                val entries = jsonObj.optJSONObject("entries")
-                var apiUrl = entries?.optString("api_url", "")
-                if (!apiUrl.isNullOrEmpty()) {
-                    if (!apiUrl.endsWith("/")) apiUrl += "/"
-                    Log.d(TAG, "Firebase Remote Config devolvió el servidor activo: $apiUrl")
-                    activeBaseServer = apiUrl
-                    return@withContext apiUrl
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val responseText = response.body?.string().orEmpty()
+                    val jsonObj = JSONObject(responseText)
+                    val entries = jsonObj.optJSONObject("entries")
+                    var apiUrl = entries?.optString("api_url", "")
+                    if (!apiUrl.isNullOrEmpty()) {
+                        if (!apiUrl.endsWith("/")) apiUrl += "/"
+                        Log.d(TAG, "Firebase Remote Config devolvió el servidor activo: $apiUrl")
+                        activeBaseServer = apiUrl
+                        return@withContext apiUrl
+                    }
                 }
             }
-            conn.disconnect()
         } catch (e: Exception) {
             Log.w(TAG, "Error al consultar Firebase Remote Config: ${e.message}")
         }
 
-        activeBaseServer = FALLBACK_SERVER
+        // Do not cache FALLBACK_SERVER in activeBaseServer so subsequent refreshes retry Firebase
         return@withContext FALLBACK_SERVER
     }
 
@@ -177,23 +185,19 @@ class Ak47SportsManager(private val context: Context) {
     private suspend fun fetchAndDecryptJson(fullUrlStr: String): JSONArray? = withContext(Dispatchers.IO) {
         val targetUrlStr = if (!fullUrlStr.contains("?p=")) "$fullUrlStr?p=1" else fullUrlStr
         try {
-            val url = URL(targetUrlStr)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "okhttp/4.9.0")
-                connectTimeout = 8000
-                readTimeout = 8000
-            }
+            val request = Request.Builder()
+                .url(targetUrlStr)
+                .header("User-Agent", "okhttp/4.9.0")
+                .build()
 
-            if (conn.responseCode == 200) {
-                val encryptedText = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-                val decryptedJsonStr = decryptAesCbc(encryptedText)
-                if (!decryptedJsonStr.isNullOrEmpty()) {
-                    return@withContext JSONArray(decryptedJsonStr)
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val encryptedText = response.body?.string().orEmpty()
+                    val decryptedJsonStr = decryptAesCbc(encryptedText)
+                    if (!decryptedJsonStr.isNullOrEmpty()) {
+                        return@withContext JSONArray(decryptedJsonStr)
+                    }
                 }
-            } else {
-                conn.disconnect()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error al descargar o desencriptar $targetUrlStr: ${e.message}")
@@ -207,17 +211,20 @@ class Ak47SportsManager(private val context: Context) {
             return@withContext cachedEvents.values.sortedByDescending { it.isSpanishEvent }
         }
 
-        val baseServer = getBaseServer()
+        val baseServer = getBaseServer(forceRefresh)
         val endpoints = listOf("sports.txt", "categories.txt")
         val rawStreams = ConcurrentHashMap<String, MutableList<Ak47Stream>>()
         val eventMetadata = ConcurrentHashMap<String, Triple<String, String, String>>() // Key -> Triple(Group, Logo, ChannelName)
         val sportsEventsKeys = ConcurrentHashMap.newKeySet<String>()
+        val requestSemaphore = Semaphore(20)
+        var anyEndpointLoaded = false
 
         coroutineScope {
-            endpoints.forEach { ep ->
-                val catUrl = baseServer + ep
-                val categoriesArr = fetchAndDecryptJson(catUrl)
-                if (categoriesArr != null) {
+            val endpointJobs = endpoints.map { ep ->
+                async {
+                    val catUrl = baseServer + ep
+                    val categoriesArr = requestSemaphore.withPermit { fetchAndDecryptJson(catUrl) } ?: return@async
+                    anyEndpointLoaded = true
                     val catJobs = (0 until categoriesArr.length()).map { i ->
                         async {
                             val item = categoriesArr.optJSONObject(i) ?: return@async
@@ -234,15 +241,15 @@ class Ak47SportsManager(private val context: Context) {
 
                                 if (catType == "custom" && catApi.isNotEmpty()) {
                                     val chanUrl = baseServer + catApi
-                                    val chanList = fetchAndDecryptJson(chanUrl)
-                                    if (chanList != null) {
-                                        for (j in 0 until chanList.length()) {
-                                            val chItem = chanList.optJSONObject(j) ?: continue
+                                    val chanList = requestSemaphore.withPermit { fetchAndDecryptJson(chanUrl) } ?: return@async
+                                    val channelJobs = (0 until chanList.length()).map { j ->
+                                        async {
+                                            val chItem = chanList.optJSONObject(j) ?: return@async
                                             val chStr = chItem.optString("channel", "")
-                                            if (chStr.isEmpty()) continue
+                                            if (chStr.isEmpty()) return@async
 
                                             val chObj = JSONObject(chStr)
-                                            if (!chObj.optBoolean("visible", true)) continue
+                                            if (!chObj.optBoolean("visible", true)) return@async
 
                                             val chName = chObj.optString("name", "Canal").trim()
                                             val chLogo = chObj.optString("logo", "")
@@ -250,43 +257,46 @@ class Ak47SportsManager(private val context: Context) {
 
                                             if (chLinks.isNotEmpty()) {
                                                 val proUrl = baseServer + chLinks
-                                                val proData = fetchAndDecryptJson(proUrl)
-                                                if (proData != null) {
-                                                    for (k in 0 until proData.length()) {
-                                                        val streamObj = proData.optJSONObject(k) ?: continue
-                                                        val sName = streamObj.optString("name", "").trim()
-                                                        val sLink = streamObj.optString("link", "").trim()
-                                                        val sApi = streamObj.optString("api", "").trim()
+                                                val proData = requestSemaphore.withPermit { fetchAndDecryptJson(proUrl) } ?: return@async
+                                                for (k in 0 until proData.length()) {
+                                                    val streamObj = proData.optJSONObject(k) ?: continue
+                                                    val sName = streamObj.optString("name", "").trim()
+                                                    val sLink = streamObj.optString("link", "").trim()
+                                                    val sApi = streamObj.optString("api", "").trim()
 
-                                                        if (sLink.isNotEmpty()) {
-                                                            val isSpecificEvent = !isGenericOptionLabel(sName)
-                                                            val eventKey = if (isSpecificEvent) sName else chName
-                                                            val streamChannelName = if (isSpecificEvent) chName else catName
-                                                            val optionLabel = if (isSpecificEvent) chName else (if (sName.isNotEmpty()) sName else "Opción ${k + 1}")
-                                                            val streamDisplayName = "$streamChannelName ($optionLabel)"
-                                                            val normalizedGroup = normalizeCategoryName(catName)
-                                                            val licenseKey = if (sApi.isNotEmpty() && sApi.contains(":")) sApi else null
+                                                    if (sLink.isNotEmpty()) {
+                                                        val isSpecificEvent = !isGenericOptionLabel(sName)
+                                                        val eventKey = if (isSpecificEvent) sName else chName
+                                                        val streamChannelName = if (isSpecificEvent) chName else catName
+                                                        val optionLabel = if (isSpecificEvent) chName else (if (sName.isNotEmpty()) sName else "Opción ${k + 1}")
+                                                        val streamDisplayName = "$streamChannelName ($optionLabel)"
+                                                        val normalizedGroup = normalizeCategoryName(catName)
+                                                        val licenseKey = if (sApi.isNotEmpty() && sApi.contains(":")) sApi else null
 
-                                                            val stream = Ak47Stream(
-                                                                name = streamDisplayName,
-                                                                channelName = streamChannelName,
-                                                                url = sLink,
-                                                                logo = chLogo,
-                                                                group = normalizedGroup,
-                                                                licenseKey = licenseKey
-                                                            )
+                                                        val stream = Ak47Stream(
+                                                            name = streamDisplayName,
+                                                            channelName = streamChannelName,
+                                                            url = sLink,
+                                                            logo = chLogo,
+                                                            group = normalizedGroup,
+                                                            licenseKey = licenseKey
+                                                        )
 
-                                                            if (ep == "sports.txt" || isSpecificEvent) {
-                                                                sportsEventsKeys.add(eventKey)
+                                                        if (ep == "sports.txt" || isSpecificEvent) {
+                                                            sportsEventsKeys.add(eventKey)
+                                                        }
+                                                        eventMetadata.putIfAbsent(eventKey, Triple(normalizedGroup, chLogo, streamChannelName))
+                                                        rawStreams.computeIfAbsent(eventKey) { mutableListOf() }.let { list ->
+                                                            synchronized(list) {
+                                                                list.add(stream)
                                                             }
-                                                            eventMetadata.putIfAbsent(eventKey, Triple(normalizedGroup, chLogo, streamChannelName))
-                                                            rawStreams.computeIfAbsent(eventKey) { mutableListOf() }.add(stream)
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                    channelJobs.awaitAll()
                                 }
                             } catch (e: Exception) {
                                 Log.w(TAG, "Error procesando categoría AK47Sports: ${e.message}")
@@ -296,6 +306,11 @@ class Ak47SportsManager(private val context: Context) {
                     catJobs.awaitAll()
                 }
             }
+            endpointJobs.awaitAll()
+        }
+
+        if (!anyEndpointLoaded && rawStreams.isEmpty()) {
+            throw IOException("No se pudo conectar con el servidor de AK47Sports")
         }
 
         val eventsList = mutableListOf<Ak47Event>()
