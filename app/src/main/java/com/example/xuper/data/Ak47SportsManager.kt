@@ -10,12 +10,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -51,7 +55,7 @@ class Ak47SportsManager(private val context: Context) {
         private const val TAG = "Ak47SportsManager"
         private const val FIREBASE_KEY = "AIzaSyCOhPo6X5o8517oC_tFtH_L8ka3ElacTu0"
         private const val FIREBASE_CONFIG_URL = "https://firebaseremoteconfig.googleapis.com/v1/projects/ak47-sports/namespaces/firebase:fetch?key=$FIREBASE_KEY"
-        private const val FALLBACK_SERVER = "https://hellobabu.xyz/"
+        private const val FALLBACK_SERVER = "https://holex99.pages.dev/"
 
         private val KEY_BYTES = "l9K5bT5xC1wP7pK1".toByteArray(Charsets.UTF_8)
         private val IV_BYTES = "k5K4nN7oU8hL6l19".toByteArray(Charsets.UTF_8)
@@ -115,9 +119,72 @@ class Ak47SportsManager(private val context: Context) {
     private var activeBaseServer: String? = null
     private val cachedEvents = ConcurrentHashMap<String, Ak47Event>()
     private var lastFetchTimeMillis: Long = 0
+    @Volatile
+    private var lastErrorDetail: String? = null
+
+    private val dohBootstrapClient: OkHttpClient by lazy {
+        NetworkClient.defaultClient.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val resilientDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val systemResult = try {
+                Dns.SYSTEM.lookup(hostname)
+            } catch (_: UnknownHostException) {
+                emptyList()
+            }
+            val validSystem = systemResult.filter { !it.isAnyLocalAddress && !it.isLoopbackAddress }
+            if (validSystem.isNotEmpty()) {
+                return validSystem
+            }
+            val dohIps = resolveViaDoh(hostname)
+            if (dohIps.isNotEmpty()) {
+                return dohIps
+            }
+            if (systemResult.isNotEmpty()) return systemResult
+            throw UnknownHostException("Unable to resolve $hostname")
+        }
+    }
+
+    private fun resolveViaDoh(hostname: String): List<InetAddress> {
+        val endpoints = listOf(
+            "https://1.1.1.1/dns-query?name=$hostname&type=A",
+            "https://dns.google/resolve?name=$hostname&type=A"
+        )
+        for (url in endpoints) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/dns-json")
+                    .build()
+                dohBootstrapClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) continue
+                    val json = JSONObject(resp.body.string())
+                    val answers = json.optJSONArray("Answer") ?: continue
+                    val ips = mutableListOf<InetAddress>()
+                    for (i in 0 until answers.length()) {
+                        val ans = answers.optJSONObject(i) ?: continue
+                        if (ans.optInt("type") == 1) {
+                            val data = ans.optString("data", "").trim()
+                            if (data.isNotEmpty()) {
+                                ips.add(InetAddress.getByName(data))
+                            }
+                        }
+                    }
+                    if (ips.isNotEmpty()) return ips
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return emptyList()
+    }
 
     private val httpClient by lazy {
         NetworkClient.defaultClient.newBuilder()
+            .dns(resilientDns)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -192,14 +259,19 @@ class Ak47SportsManager(private val context: Context) {
 
             httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
-                    val encryptedText = response.body?.string().orEmpty()
+                    val encryptedText = response.body.string()
                     val decryptedJsonStr = decryptAesCbc(encryptedText)
                     if (!decryptedJsonStr.isNullOrEmpty()) {
                         return@withContext JSONArray(decryptedJsonStr)
+                    } else {
+                        lastErrorDetail = "Fallo al desencriptar respuesta de $targetUrlStr"
                     }
+                } else {
+                    lastErrorDetail = "HTTP ${response.code} en $targetUrlStr"
                 }
             }
         } catch (e: Exception) {
+            lastErrorDetail = "${e.javaClass.simpleName}: ${e.message}"
             Log.w(TAG, "Error al descargar o desencriptar $targetUrlStr: ${e.message}")
         }
         return@withContext null
@@ -310,7 +382,8 @@ class Ak47SportsManager(private val context: Context) {
         }
 
         if (!anyEndpointLoaded && rawStreams.isEmpty()) {
-            throw IOException("No se pudo conectar con el servidor de AK47Sports")
+            val detail = lastErrorDetail?.let { " ($it)" } ?: ""
+            throw IOException("No se pudo conectar con el servidor de AK47Sports [$baseServer]$detail")
         }
 
         val eventsList = mutableListOf<Ak47Event>()
