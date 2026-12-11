@@ -21,7 +21,6 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -123,10 +122,7 @@ class Ak47SportsManager(private val context: Context) {
     private var lastErrorDetail: String? = null
 
     private val dohBootstrapClient: OkHttpClient by lazy {
-        NetworkClient.defaultClient.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .build()
+        NetworkClient.clientWithTimeout(connectSeconds = 4, readSeconds = 4)
     }
 
     private val resilientDns = object : Dns {
@@ -183,10 +179,8 @@ class Ak47SportsManager(private val context: Context) {
     }
 
     private val httpClient by lazy {
-        NetworkClient.defaultClient.newBuilder()
+        NetworkClient.clientWithTimeout(connectSeconds = 6, readSeconds = 8).newBuilder()
             .dns(resilientDns)
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 

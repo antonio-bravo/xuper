@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Permitir tráfico HTTP local/IPTV de listas del usuario y proxies AceStream en LAN/VPN -->
+    <base-config cleartextTrafficPermitted="true" />
+
+    <!-- Exigir HTTPS estricto en los servicios propios y fuentes remotas sensibles -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">firebaseremoteconfig.googleapis.com</domain>
+        <domain includeSubdomains="true">zicotv.cc</domain>
+        <domain includeSubdomains="true">zicotvhd.xyz</domain>
+        <domain includeSubdomains="true">holex99.pages.dev</domain>
+        <domain includeSubdomains="true">dns.google</domain>
+        <domain includeSubdomains="false">1.1.1.1</domain>
+    </domain-config>
+</network-security-config>

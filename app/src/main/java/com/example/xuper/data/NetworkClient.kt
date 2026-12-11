@@ -17,4 +17,11 @@ object NetworkClient {
             .readTimeout(3, TimeUnit.SECONDS)
             .build()
     }
+
+    fun clientWithTimeout(connectSeconds: Long, readSeconds: Long): OkHttpClient {
+        return defaultClient.newBuilder()
+            .connectTimeout(connectSeconds, TimeUnit.SECONDS)
+            .readTimeout(readSeconds, TimeUnit.SECONDS)
+            .build()
+    }
 }

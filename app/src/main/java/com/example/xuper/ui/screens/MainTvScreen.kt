@@ -70,7 +70,8 @@ fun MainTvScreen(
     onOpenUpdateDialog: () -> Unit = {},
     lastFocusedChannelKey: String? = null,
     onChannelFocused: (String) -> Unit = {},
-    lastWatchedChannel: Channel? = null
+    recentChannels: List<Channel> = emptyList(),
+    onClearRecentHistory: (() -> Unit)? = null
 ) {
     var showPlayerDialog by remember { mutableStateOf<Channel?>(null) }
     val context = LocalContext.current
@@ -135,80 +136,118 @@ fun MainTvScreen(
             }
         }
 
-        lastWatchedChannel?.let { recent ->
-            var isRecentFocused by remember { mutableStateOf(false) }
-            var recentLongPressHandled by remember { mutableStateOf(false) }
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                contentColor = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer,
+        if (recentChannels.isNotEmpty()) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .onFocusChanged { isRecentFocused = it.isFocused }
-                    .border(
-                        width = if (isRecentFocused) 2.dp else 0.dp,
-                        color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                        shape = MaterialTheme.shapes.small
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResourceAI("recent_channels"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    .onPreviewKeyEvent { keyEvent ->
-                        val native = keyEvent.nativeKeyEvent
-                        val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
-                            native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
-                            native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
-                        when {
-                            keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
-                                onChannelFocused(recent.url + recent.name)
-                                showPlayerDialog = recent
-                                true
-                            }
-                            keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
-                                if (native.isLongPress || native.repeatCount >= 2) {
-                                    if (!recentLongPressHandled) {
-                                        recentLongPressHandled = true
+                    if (onClearRecentHistory != null) {
+                        TextButton(
+                            onClick = onClearRecentHistory,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text(
+                                text = stringResourceAI("clear_history"),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(recentChannels.size, key = { idx -> "${recentChannels[idx].url}|${recentChannels[idx].name}|$idx" }) { idx ->
+                        val recent = recentChannels[idx]
+                        var isRecentFocused by remember { mutableStateOf(false) }
+                        var recentLongPressHandled by remember { mutableStateOf(false) }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                            contentColor = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier
+                                .onFocusChanged { isRecentFocused = it.isFocused }
+                                .border(
+                                    width = if (isRecentFocused) 2.dp else 0.dp,
+                                    color = if (isRecentFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                    shape = MaterialTheme.shapes.small
+                                )
+                                .onPreviewKeyEvent { keyEvent ->
+                                    val native = keyEvent.nativeKeyEvent
+                                    val isSelectKey = native.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                                        native.keyCode == android.view.KeyEvent.KEYCODE_ENTER ||
+                                        native.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER
+                                    when {
+                                        keyEvent.type == KeyEventType.KeyDown && native.keyCode == android.view.KeyEvent.KEYCODE_MENU -> {
+                                            onChannelFocused(recent.url + recent.name)
+                                            showPlayerDialog = recent
+                                            true
+                                        }
+                                        keyEvent.type == KeyEventType.KeyDown && isSelectKey -> {
+                                            if (native.isLongPress || native.repeatCount >= 2) {
+                                                if (!recentLongPressHandled) {
+                                                    recentLongPressHandled = true
+                                                    onChannelFocused(recent.url + recent.name)
+                                                    showPlayerDialog = recent
+                                                }
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                        keyEvent.type == KeyEventType.KeyUp && isSelectKey && recentLongPressHandled -> {
+                                            recentLongPressHandled = false
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        onChannelFocused(recent.url + recent.name)
+                                        onChannelSelected(recent)
+                                    },
+                                    onLongClick = {
                                         onChannelFocused(recent.url + recent.name)
                                         showPlayerDialog = recent
                                     }
-                                    true
-                                } else {
-                                    false
-                                }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    tint = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = recent.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(max = 180.dp)
+                                )
                             }
-                            keyEvent.type == KeyEventType.KeyUp && isSelectKey && recentLongPressHandled -> {
-                                recentLongPressHandled = false
-                                true
-                            }
-                            else -> false
                         }
                     }
-                    .combinedClickable(
-                        onClick = {
-                            onChannelFocused(recent.url + recent.name)
-                            onChannelSelected(recent)
-                        },
-                        onLongClick = {
-                            onChannelFocused(recent.url + recent.name)
-                            showPlayerDialog = recent
-                        }
-                    )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = if (isRecentFocused) Color.Black else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Seguir viendo: ${recent.name}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
                 }
             }
         }

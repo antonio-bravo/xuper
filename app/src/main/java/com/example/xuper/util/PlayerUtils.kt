@@ -172,6 +172,43 @@ object PlayerUtils {
                getAceId(url).isNotEmpty()
     }
 
+    /**
+     * Determina si una URL apunta a una página web HTML en lugar de un flujo de vídeo directo.
+     * Evita enviar streams DASH (.mpd), IPTV sin extensión o endpoints .php de streaming al WebView.
+     */
+    fun isWebPageUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        if (isAceStreamUrl(trimmed)) return false
+
+        val cleanPath = trimmed.substringBefore("|")
+            .substringBefore("?")
+            .substringBefore("#")
+            .lowercase()
+
+        val lowerFull = trimmed.lowercase()
+        if (lowerFull.contains(".m3u8") ||
+            lowerFull.contains(".mpd") ||
+            lowerFull.contains(".mp4") ||
+            lowerFull.contains(".mkv") ||
+            lowerFull.contains(".ts") ||
+            lowerFull.contains(".flv") ||
+            lowerFull.contains(".aac") ||
+            lowerFull.contains("/ace/")
+        ) {
+            return false
+        }
+
+        return cleanPath.endsWith(".html") ||
+            cleanPath.endsWith(".htm") ||
+            cleanPath.endsWith(".aspx") ||
+            cleanPath.endsWith(".jsp")
+    }
+
     fun openInAceStreamApp(context: Context, url: String) {
         try {
             val intent = Intent(Intent.ACTION_VIEW).apply {

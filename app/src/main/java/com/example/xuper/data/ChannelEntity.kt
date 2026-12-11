@@ -10,7 +10,8 @@ import androidx.room.PrimaryKey
         Index(value = ["sourceListName"]),
         Index(value = ["category"]),
         Index(value = ["isFavorite"]),
-        Index(value = ["url"])
+        Index(value = ["url"]),
+        Index(value = ["normalizedName"])
     ]
 )
 data class ChannelEntity(
@@ -20,5 +21,6 @@ data class ChannelEntity(
     val logo: String?,
     val category: String,
     val sourceListName: String,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val normalizedName: String = ""
 )

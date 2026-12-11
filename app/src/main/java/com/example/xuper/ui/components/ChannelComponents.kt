@@ -8,11 +8,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -272,10 +272,13 @@ fun ChannelList(
             verticalArrangement = Arrangement.spacedBy(layoutConfig.itemSpacing),
             modifier = modifier,
         ) {
-            items(
+            itemsIndexed(
                 items = channels,
-                key = { it.url + it.name }
-            ) { channel ->
+                key = { index, ch ->
+                    if (ch.id != 0) "db_${ch.id}"
+                    else "${ch.sourceListName}|${ch.category}|${ch.url}|${ch.name}|$index"
+                }
+            ) { _, channel ->
                 val itemKey = channel.url + channel.name
                 ChannelCard(
                     channel = channel,
@@ -311,10 +314,13 @@ fun ChannelList(
             verticalArrangement = Arrangement.spacedBy(layoutConfig.itemSpacing),
             modifier = modifier,
         ) {
-            items(
+            itemsIndexed(
                 items = channels,
-                key = { it.url + it.name }
-            ) { channel ->
+                key = { index, ch ->
+                    if (ch.id != 0) "db_${ch.id}"
+                    else "${ch.sourceListName}|${ch.category}|${ch.url}|${ch.name}|$index"
+                }
+            ) { _, channel ->
                 val itemKey = channel.url + channel.name
                 ChannelCard(
                     channel = channel,

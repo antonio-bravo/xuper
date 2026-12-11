@@ -38,14 +38,14 @@ interface ChannelDao {
     @Query("DELETE FROM channels")
     suspend fun deleteAll()
 
-    @Query("SELECT * FROM channels WHERE name LIKE '%' || :query || '%'")
+    @Query("SELECT * FROM channels WHERE normalizedName LIKE '%' || :query || '%' OR name LIKE '%' || :query || '%'")
     fun searchChannels(query: String): Flow<List<ChannelEntity>>
 
     @Query("""
         SELECT * FROM channels 
         WHERE (:allLists = 1 OR sourceListName = :sourceName)
         AND (:allCategories = 1 OR category = :category)
-        AND (:query = '' OR name LIKE '%' || :query || '%')
+        AND (:query = '' OR normalizedName LIKE '%' || :query || '%' OR name LIKE '%' || :query || '%')
     """)
     fun getFilteredChannels(
         query: String,

@@ -33,8 +33,11 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -80,6 +83,7 @@ fun UniversalPlayer(
     url: String,
     modifier: Modifier = Modifier,
     channelTitle: String? = null,
+    isInPipMode: Boolean = false,
     onPreviousChannel: (() -> Unit)? = null,
     onNextChannel: (() -> Unit)? = null,
     onRefreshStreamUrl: (suspend () -> String?)? = null,
@@ -95,9 +99,11 @@ fun UniversalPlayer(
     var showPlaybackMenu by remember { mutableStateOf(false) }
     var longPressKeyHandled by remember { mutableStateOf(false) }
 
-    // Auto-ocultar la barra superior tras 3.5s para dejar la imagen limpia
-    LaunchedEffect(isControlsVisible) {
-        if (isControlsVisible) {
+    // Auto-ocultar la barra superior tras 3.5s para dejar la imagen limpia (pausar si hay menú abierto o en PiP)
+    LaunchedEffect(isControlsVisible, showPlaybackMenu, isInPipMode) {
+        if (isInPipMode) {
+            isControlsVisible = false
+        } else if (isControlsVisible && !showPlaybackMenu) {
             kotlinx.coroutines.delay(3500)
             isControlsVisible = false
         }
@@ -159,6 +165,7 @@ fun UniversalPlayer(
             VideoPlayer(
                 url = hlsUrl,
                 modifier = Modifier.fillMaxSize(),
+                isInPipMode = isInPipMode,
                 onError = {
                     val nextProxy = aceStreamManager.getNextFailoverProxy(activeProxy)
                     if (nextProxy != null && nextProxy.id != activeProxy.id) {
@@ -176,7 +183,7 @@ fun UniversalPlayer(
 
             // Overlay superior con stats, selector de proxy, botón Fullscreen y botón Cast
             AnimatedVisibility(
-                visible = isControlsVisible,
+                visible = isControlsVisible && !isInPipMode,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -373,7 +380,7 @@ fun UniversalPlayer(
 
             if (channelTitle != null || onPreviousChannel != null || onNextChannel != null) {
                 AnimatedVisibility(
-                    visible = isControlsVisible,
+                    visible = isControlsVisible && !isInPipMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
@@ -398,7 +405,7 @@ fun UniversalPlayer(
                 )
             }
         }
-    } else if (url.startsWith("http") && (url.contains(".html") || url.contains("php") || (!url.contains("m3u8") && !url.contains("mp4") && !url.contains("mkv") && !url.contains("ts")))) {
+    } else if (PlayerUtils.isWebPageUrl(url)) {
         WebPlayer(url = url, modifier = modifier)
     } else {
         Box(
@@ -436,6 +443,7 @@ fun UniversalPlayer(
             VideoPlayer(
                 url = url,
                 modifier = Modifier.fillMaxSize(),
+                isInPipMode = isInPipMode,
                 onRefreshStreamUrl = onRefreshStreamUrl,
                 autoRefreshBeforeExpiryMs = autoRefreshBeforeExpiryMs,
                 onFullScreen = onFullScreen,
@@ -447,7 +455,7 @@ fun UniversalPlayer(
 
             // Botones de control para reproductores estándar
             AnimatedVisibility(
-                visible = isControlsVisible,
+                visible = isControlsVisible && !isInPipMode,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -545,7 +553,7 @@ fun UniversalPlayer(
 
             if (channelTitle != null || onPreviousChannel != null || onNextChannel != null) {
                 AnimatedVisibility(
-                    visible = isControlsVisible,
+                    visible = isControlsVisible && !isInPipMode,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
@@ -711,23 +719,50 @@ fun WebPlayer(url: String, modifier: Modifier = Modifier) {
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                
+
                 webViewClient = WebViewClient()
                 webChromeClient = WebChromeClient()
                 keepScreenOn = true
-                
+
                 loadUrl(url)
             }
         },
+        update = { webView ->
+            if (webView.url != url) {
+                webView.loadUrl(url)
+            }
+        },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.onPause()
+            webView.loadUrl("about:blank")
+            webView.clearHistory()
+            webView.removeAllViews()
+            webView.destroy()
+        },
         modifier = modifier.fillMaxSize(),
-    ) { webView ->
-        if (webView.url != url) {
-            webView.loadUrl(url)
-        }
-    }
+    )
 }
 
 data class AudioTrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val language: String,
+    val isSelected: Boolean
+)
+
+data class VideoQualityOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val bitrate: Int,
+    val isSelected: Boolean
+)
+
+data class SubtitleTrackOption(
     val groupIndex: Int,
     val trackIndex: Int,
     val label: String,
@@ -740,6 +775,7 @@ data class AudioTrackOption(
 fun VideoPlayer(
     url: String,
     modifier: Modifier = Modifier,
+    isInPipMode: Boolean = false,
     onError: (() -> Unit)? = null,
     onRefreshStreamUrl: (suspend () -> String?)? = null,
     autoRefreshBeforeExpiryMs: Long? = null,
@@ -751,10 +787,15 @@ fun VideoPlayer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val layoutConfig = rememberAdaptiveLayoutConfig()
     var currentUrl by remember(url) { mutableStateOf(url) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var isControllerVisible by remember { mutableStateOf(true) }
+    var isTopBarFocused by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
+    var isTouchLocked by remember { mutableStateOf(false) }
     var hasRefreshedOnError by remember(currentUrl) { mutableStateOf(false) }
 
     // Renovación preventiva del stream (ej. ZicoTV 15 min antes de caducar el token de 3h)
@@ -773,9 +814,21 @@ fun VideoPlayer(
         }
     }
 
-    // Garantizar que los controles nativos y el selector de audio se oculten tras 3.5s
-    LaunchedEffect(isControllerVisible, showAudioDialog) {
-        if (isControllerVisible && !showAudioDialog) {
+    // Garantizar que los controles nativos se oculten tras 3.5s salvo si hay foco o menú abierto, y ocultarlos en PiP/bloqueo
+    LaunchedEffect(
+        isControllerVisible,
+        showAudioDialog,
+        showQualityDialog,
+        showSubtitleDialog,
+        isTopBarFocused,
+        isInPipMode,
+        isTouchLocked
+    ) {
+        if (isInPipMode || isTouchLocked) {
+            playerViewRef?.hideController()
+            isControllerVisible = false
+            onControllerVisibilityChanged?.invoke(false)
+        } else if (isControllerVisible && !showAudioDialog && !showQualityDialog && !showSubtitleDialog && !isTopBarFocused) {
             kotlinx.coroutines.delay(3500)
             playerViewRef?.hideController()
             isControllerVisible = false
@@ -786,7 +839,9 @@ fun VideoPlayer(
     if (registerBackHandler) {
         BackHandler {
             val pv = playerViewRef
-            if (isControllerVisible || (pv != null && pv.isControllerFullyVisible)) {
+            if (isTouchLocked) {
+                isTouchLocked = false
+            } else if (isControllerVisible || (pv != null && pv.isControllerFullyVisible)) {
                 pv?.hideController()
                 isControllerVisible = false
                 onControllerVisibilityChanged?.invoke(false)
@@ -797,6 +852,8 @@ fun VideoPlayer(
     }
 
     var audioTracks by remember { mutableStateOf<List<AudioTrackOption>>(emptyList()) }
+    var videoQualities by remember { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
+    var subtitleTracks by remember { mutableStateOf<List<SubtitleTrackOption>>(emptyList()) }
     var isBuffering by remember(currentUrl) { mutableStateOf(true) }
     var showBufferingOverlay by remember { mutableStateOf(false) }
     var playerError by remember(currentUrl) { mutableStateOf<String?>(null) }
@@ -844,7 +901,7 @@ fun VideoPlayer(
         }
     }
 
-    // Listener de estado, pistas de audio y fallback automático
+    // Listener de estado, pistas de audio/vídeo/subtítulos y fallback automático
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -861,7 +918,9 @@ fun VideoPlayer(
                     isBuffering = false
                     showBufferingOverlay = false
                     playerViewRef?.postDelayed({
-                        playerViewRef?.hideController()
+                        if (!isTopBarFocused && !showAudioDialog && !showQualityDialog && !showSubtitleDialog) {
+                            playerViewRef?.hideController()
+                        }
                     }, 3000)
                 }
             }
@@ -872,31 +931,82 @@ fun VideoPlayer(
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                val list = mutableListOf<AudioTrackOption>()
+                val audioList = mutableListOf<AudioTrackOption>()
+                val qualityList = mutableListOf<VideoQualityOption>()
+                val subList = mutableListOf<SubtitleTrackOption>()
+
                 for (gIndex in 0 until tracks.groups.size) {
                     val group = tracks.groups[gIndex]
-                    if (group.type == androidx.media3.common.C.TRACK_TYPE_AUDIO) {
-                        for (tIndex in 0 until group.length) {
-                            val format = group.getTrackFormat(tIndex)
-                            val lang = format.language.orEmpty().uppercase()
-                            val label = when {
-                                !format.label.isNullOrEmpty() -> format.label!!
-                                lang.isNotEmpty() -> "Idioma: $lang"
-                                else -> "Pista de Audio ${tIndex + 1}"
-                            }
-                            list.add(
-                                AudioTrackOption(
-                                    groupIndex = gIndex,
-                                    trackIndex = tIndex,
-                                    label = label,
-                                    language = lang,
-                                    isSelected = group.isTrackSelected(tIndex)
+                    when (group.type) {
+                        androidx.media3.common.C.TRACK_TYPE_AUDIO -> {
+                            for (tIndex in 0 until group.length) {
+                                val format = group.getTrackFormat(tIndex)
+                                val lang = format.language.orEmpty().uppercase()
+                                val label = when {
+                                    !format.label.isNullOrEmpty() -> format.label!!
+                                    lang.isNotEmpty() -> "Idioma: $lang"
+                                    else -> "Pista de Audio ${tIndex + 1}"
+                                }
+                                audioList.add(
+                                    AudioTrackOption(
+                                        groupIndex = gIndex,
+                                        trackIndex = tIndex,
+                                        label = label,
+                                        language = lang,
+                                        isSelected = group.isTrackSelected(tIndex)
+                                    )
                                 )
-                            )
+                            }
+                        }
+                        androidx.media3.common.C.TRACK_TYPE_VIDEO -> {
+                            for (tIndex in 0 until group.length) {
+                                if (!group.isTrackSupported(tIndex)) continue
+                                val format = group.getTrackFormat(tIndex)
+                                val label = com.example.xuper.util.ExoPlayerFactory.formatVideoQualityLabel(
+                                    width = format.width,
+                                    height = format.height,
+                                    bitrate = format.bitrate
+                                )
+                                qualityList.add(
+                                    VideoQualityOption(
+                                        groupIndex = gIndex,
+                                        trackIndex = tIndex,
+                                        label = label,
+                                        width = format.width,
+                                        height = format.height,
+                                        bitrate = format.bitrate,
+                                        isSelected = group.isTrackSelected(tIndex)
+                                    )
+                                )
+                            }
+                        }
+                        androidx.media3.common.C.TRACK_TYPE_TEXT -> {
+                            for (tIndex in 0 until group.length) {
+                                val format = group.getTrackFormat(tIndex)
+                                val lang = format.language.orEmpty().uppercase()
+                                val label = when {
+                                    !format.label.isNullOrEmpty() -> format.label!!
+                                    lang.isNotEmpty() -> "Subtítulos: $lang"
+                                    else -> "Subtítulos ${tIndex + 1}"
+                                }
+                                subList.add(
+                                    SubtitleTrackOption(
+                                        groupIndex = gIndex,
+                                        trackIndex = tIndex,
+                                        label = label,
+                                        language = lang,
+                                        isSelected = group.isTrackSelected(tIndex)
+                                    )
+                                )
+                            }
                         }
                     }
                 }
-                audioTracks = list
+                audioTracks = audioList
+                videoQualities = qualityList.sortedWith(
+                    compareByDescending<VideoQualityOption> { it.height }.thenByDescending { it.bitrate }
+                )
+                subtitleTracks = subList
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -947,14 +1057,14 @@ fun VideoPlayer(
             factory = {
                 PlayerView(context).apply {
                     player = exoPlayer
-                    useController = true
+                    useController = !isInPipMode && !isTouchLocked
                     keepScreenOn = true
                     this.resizeMode = resizeMode
                     controllerShowTimeoutMs = 3500
                     controllerAutoShow = true
                     controllerHideOnTouch = true
                     setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                        val visible = (visibility == android.view.View.VISIBLE)
+                        val visible = (visibility == android.view.View.VISIBLE) && !isInPipMode && !isTouchLocked
                         isControllerVisible = visible
                         onControllerVisibilityChanged?.invoke(visible)
                     })
@@ -987,10 +1097,11 @@ fun VideoPlayer(
             update = { playerView ->
                 playerView.player = exoPlayer
                 playerViewRef = playerView
+                playerView.useController = !isInPipMode && !isTouchLocked
                 playerView.resizeMode = resizeMode
                 playerView.controllerShowTimeoutMs = 3500
                 playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                    val visible = (visibility == android.view.View.VISIBLE)
+                    val visible = (visibility == android.view.View.VISIBLE) && !isInPipMode && !isTouchLocked
                     isControllerVisible = visible
                     onControllerVisibilityChanged?.invoke(visible)
                 })
@@ -1005,9 +1116,52 @@ fun VideoPlayer(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Selector de Relación de Aspecto + Pistas de Audio
+        // Gestos táctiles de brillo, volumen y bloqueo en pantalla completa móvil/tablet
+        if (!layoutConfig.isTvMode && onFullScreen == null && !isInPipMode) {
+            PlayerGestureOverlay(
+                isTouchLocked = isTouchLocked,
+                isControllerVisible = isControllerVisible,
+                onToggleTouchLock = {
+                    isTouchLocked = !isTouchLocked
+                    if (isTouchLocked) {
+                        playerViewRef?.hideController()
+                        isControllerVisible = false
+                        onControllerVisibilityChanged?.invoke(false)
+                    } else {
+                        playerViewRef?.showController()
+                        isControllerVisible = true
+                        onControllerVisibilityChanged?.invoke(true)
+                    }
+                },
+                onToggleControls = {
+                    val pv = playerViewRef
+                    if (pv != null) {
+                        if (isControllerVisible || pv.isControllerFullyVisible) {
+                            pv.hideController()
+                            isControllerVisible = false
+                            onControllerVisibilityChanged?.invoke(false)
+                        } else {
+                            pv.showController()
+                            isControllerVisible = true
+                            onControllerVisibilityChanged?.invoke(true)
+                        }
+                    }
+                },
+                onTogglePlayPause = {
+                    if (exoPlayer.isPlaying) {
+                        exoPlayer.pause()
+                    } else {
+                        exoPlayer.play()
+                    }
+                },
+                onLongPress = onLongPress,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Selector de Relación de Aspecto + Calidad + Pistas de Audio + Subtítulos + Bloqueo táctil
         AnimatedVisibility(
-            visible = isControllerVisible,
+            visible = isControllerVisible && !isInPipMode && !isTouchLocked,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -1016,7 +1170,8 @@ fun VideoPlayer(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.onFocusChanged { isTopBarFocused = it.hasFocus }
             ) {
                 val aspectLabel = when (resizeMode) {
                     AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Rellenar"
@@ -1055,6 +1210,44 @@ fun VideoPlayer(
                     }
                 }
 
+                if (videoQualities.size > 1) {
+                    val hasVideoOverride = exoPlayer.trackSelectionParameters.overrides.keys.any {
+                        it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO
+                    }
+                    val selectedQuality = videoQualities.find { it.isSelected }
+                    val qualityLabel = if (!hasVideoOverride) {
+                        "Auto"
+                    } else {
+                        selectedQuality?.height?.takeIf { it > 0 }?.let { "${it}p" } ?: "Calidad"
+                    }
+                    var isQualityBtnFocused by remember { mutableStateOf(false) }
+                    val qualityScale by animateFloatAsState(if (isQualityBtnFocused) 1.1f else 1f, label = "qualityBtnScale")
+
+                    Surface(
+                        onClick = { showQualityDialog = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = Color.Black.copy(alpha = 0.75f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .onFocusChanged { isQualityBtnFocused = it.isFocused }
+                            .scale(qualityScale)
+                            .border(
+                                width = if (isQualityBtnFocused) 2.dp else 0.dp,
+                                color = if (isQualityBtnFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                shape = MaterialTheme.shapes.small
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.HighQuality, contentDescription = "Calidad de vídeo", modifier = Modifier.size(16.dp))
+                            Text(qualityLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
                 if (audioTracks.size > 1) {
                     val selectedTrack = audioTracks.find { it.isSelected } ?: audioTracks.firstOrNull()
                     var isAudioBtnFocused by remember { mutableStateOf(false) }
@@ -1089,11 +1282,62 @@ fun VideoPlayer(
                         }
                     }
                 }
+
+                if (subtitleTracks.isNotEmpty()) {
+                    val activeSub = subtitleTracks.find { it.isSelected }
+                    var isSubBtnFocused by remember { mutableStateOf(false) }
+                    val subScale by animateFloatAsState(if (isSubBtnFocused) 1.1f else 1f, label = "subBtnScale")
+
+                    Surface(
+                        onClick = { showSubtitleDialog = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = Color.Black.copy(alpha = 0.75f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .onFocusChanged { isSubBtnFocused = it.isFocused }
+                            .scale(subScale)
+                            .border(
+                                width = if (isSubBtnFocused) 2.dp else 0.dp,
+                                color = if (isSubBtnFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                                shape = MaterialTheme.shapes.small
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Subtitles, contentDescription = "Subtítulos", modifier = Modifier.size(16.dp))
+                            Text(
+                                text = if (activeSub != null) activeSub.language.ifEmpty { "SUB" } else "OFF",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                if (!layoutConfig.isTvMode && onFullScreen == null) {
+                    Surface(
+                        onClick = { isTouchLocked = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = Color.Black.copy(alpha = 0.75f),
+                        contentColor = Color.White
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = "Bloquear pantalla", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
         }
 
         // Indicador de buffering centrado
-        if (showBufferingOverlay && playerError == null) {
+        if (showBufferingOverlay && playerError == null && !isInPipMode) {
             Surface(
                 modifier = Modifier.align(Alignment.Center),
                 shape = MaterialTheme.shapes.medium,
@@ -1160,7 +1404,7 @@ fun VideoPlayer(
                             if (aceId.isNotEmpty()) {
                                 PlayerUtils.openInAceStreamApp(context, currentUrl)
                             } else {
-                                openCastStream(context, currentUrl)
+                                PlayerUtils.openInExternalPlayer(context, currentUrl)
                             }
                         }) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1193,7 +1437,242 @@ fun VideoPlayer(
                 onDismiss = { showAudioDialog = false }
             )
         }
+
+        if (showQualityDialog) {
+            val isAuto = exoPlayer.trackSelectionParameters.overrides.keys.none {
+                it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO
+            }
+            VideoQualitySelectionDialog(
+                qualities = videoQualities,
+                isAutoSelected = isAuto,
+                onSelectAuto = {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                        .build()
+                },
+                onSelectQuality = { option ->
+                    val currentTracks = exoPlayer.currentTracks
+                    if (option.groupIndex < currentTracks.groups.size) {
+                        val group = currentTracks.groups[option.groupIndex]
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setOverrideForType(
+                                androidx.media3.common.TrackSelectionOverride(
+                                    group.mediaTrackGroup,
+                                    option.trackIndex
+                                )
+                            )
+                            .build()
+                    }
+                },
+                onDismiss = { showQualityDialog = false }
+            )
+        }
+
+        if (showSubtitleDialog) {
+            SubtitleTrackSelectionDialog(
+                tracks = subtitleTracks,
+                onSelectOff = {
+                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_TEXT)
+                        .build()
+                },
+                onSelectTrack = { option ->
+                    val currentTracks = exoPlayer.currentTracks
+                    if (option.groupIndex < currentTracks.groups.size) {
+                        val group = currentTracks.groups[option.groupIndex]
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(
+                                androidx.media3.common.TrackSelectionOverride(
+                                    group.mediaTrackGroup,
+                                    option.trackIndex
+                                )
+                            )
+                            .build()
+                    }
+                },
+                onDismiss = { showSubtitleDialog = false }
+            )
+        }
     }
+}
+
+@Composable
+fun VideoQualitySelectionDialog(
+    qualities: List<VideoQualityOption>,
+    isAutoSelected: Boolean,
+    onSelectAuto: () -> Unit,
+    onSelectQuality: (VideoQualityOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Calidad de Vídeo", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                var isAutoFocused by remember { mutableStateOf(false) }
+                val autoScale by animateFloatAsState(if (isAutoFocused) 1.05f else 1f, label = "autoQualScale")
+                OutlinedButton(
+                    onClick = {
+                        onSelectAuto()
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isAutoFocused = it.isFocused }
+                        .scale(autoScale)
+                        .border(
+                            width = if (isAutoFocused) 2.dp else if (isAutoSelected) 1.5.dp else 0.dp,
+                            color = if (isAutoFocused) com.example.xuper.ui.theme.FocusBorder else if (isAutoSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            shape = ButtonDefaults.shape
+                        ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isAutoSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Automática (Adaptativa)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        if (isAutoSelected) {
+                            Icon(Icons.Default.Check, contentDescription = "Seleccionada", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+
+                qualities.forEach { option ->
+                    val selected = !isAutoSelected && option.isSelected
+                    var isFocused by remember { mutableStateOf(false) }
+                    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "qualItemScale")
+                    OutlinedButton(
+                        onClick = {
+                            onSelectQuality(option)
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused }
+                            .scale(scale)
+                            .border(
+                                width = if (isFocused) 2.dp else if (selected) 1.5.dp else 0.dp,
+                                color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = ButtonDefaults.shape
+                            ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(option.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = "Seleccionada", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("CERRAR") }
+        }
+    )
+}
+
+@Composable
+fun SubtitleTrackSelectionDialog(
+    tracks: List<SubtitleTrackOption>,
+    onSelectOff: () -> Unit,
+    onSelectTrack: (SubtitleTrackOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val noneSelected = tracks.none { it.isSelected }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Subtítulos", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                var isOffFocused by remember { mutableStateOf(false) }
+                val offScale by animateFloatAsState(if (isOffFocused) 1.05f else 1f, label = "subOffScale")
+                OutlinedButton(
+                    onClick = {
+                        onSelectOff()
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { isOffFocused = it.isFocused }
+                        .scale(offScale)
+                        .border(
+                            width = if (isOffFocused) 2.dp else if (noneSelected) 1.5.dp else 0.dp,
+                            color = if (isOffFocused) com.example.xuper.ui.theme.FocusBorder else if (noneSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            shape = ButtonDefaults.shape
+                        ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (noneSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Desactivados", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        if (noneSelected) {
+                            Icon(Icons.Default.Check, contentDescription = "Seleccionado", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+
+                tracks.forEach { option ->
+                    var isFocused by remember { mutableStateOf(false) }
+                    val scale by animateFloatAsState(if (isFocused) 1.05f else 1f, label = "subItemScale")
+                    OutlinedButton(
+                        onClick = {
+                            onSelectTrack(option)
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused }
+                            .scale(scale)
+                            .border(
+                                width = if (isFocused) 2.dp else if (option.isSelected) 1.5.dp else 0.dp,
+                                color = if (isFocused) com.example.xuper.ui.theme.FocusBorder else if (option.isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                shape = ButtonDefaults.shape
+                            ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (option.isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(option.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            if (option.isSelected) {
+                                Icon(Icons.Default.Check, contentDescription = "Seleccionado", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("CERRAR") }
+        }
+    )
 }
 
 @Composable

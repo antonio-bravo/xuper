@@ -5,6 +5,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.URI
 
 object M3UParser {
     private val client get() = NetworkClient.defaultClient
@@ -14,25 +17,42 @@ object M3UParser {
     private val GROUP_REGEX = """group-title\s*=\s*"([^"]+)"""".toRegex(RegexOption.IGNORE_CASE)
     private val TVG_GROUP_REGEX = """tvg-group\s*=\s*"([^"]+)"""".toRegex(RegexOption.IGNORE_CASE)
 
-    suspend fun fetchAndParse(url: String, listName: String): List<Channel> = withContext(Dispatchers.IO) {
+    suspend fun fetchAndParse(url: String, listName: String): List<Channel> {
+        return fetchAndParseResult(url, listName).getOrElse { emptyList() }
+    }
+
+    suspend fun fetchAndParseResult(url: String, listName: String): Result<List<Channel>> = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder().url(url).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
-
-                val content = response.body.string().trim()
-                if (content.isEmpty()) return@withContext emptyList()
-
-                // Detección robusta: si la URL contiene .json o el contenido parece JSON
-                return@withContext if (url.contains(".json", ignoreCase = true) || content.startsWith("{") || content.startsWith("[")) {
-                    parseJson(content, listName)
-                } else {
-                    parse(content, listName)
+            val content = if (url.startsWith("file:", ignoreCase = true)) {
+                val file = File(URI(url))
+                if (!file.exists()) {
+                    return@withContext Result.failure(IOException("Archivo local no encontrado"))
+                }
+                file.readText().trim()
+            } else {
+                val request = Request.Builder().url(url).build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(IOException("HTTP ${response.code}"))
+                    }
+                    response.body.string().trim()
                 }
             }
+
+            if (content.isEmpty()) {
+                return@withContext Result.failure(IOException("Contenido vacío"))
+            }
+
+            // Detección robusta: si la URL contiene .json o el contenido parece JSON
+            val parsed = if (url.contains(".json", ignoreCase = true) || content.startsWith("{") || content.startsWith("[")) {
+                parseJson(content, listName)
+            } else {
+                parse(content, listName)
+            }
+            Result.success(parsed)
         } catch (e: Exception) {
             e.printStackTrace()
-            emptyList()
+            Result.failure(e)
         }
     }
 

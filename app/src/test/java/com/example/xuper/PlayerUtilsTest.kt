@@ -48,4 +48,20 @@ class PlayerUtilsTest {
             PlayerUtils.formatAceStreamGetStreamUrl("acestream://$validHash", "125.125.125.125", 6879)
         )
     }
+
+    @Test
+    fun `isWebPageUrl detects html pages and excludes video streams`() {
+        assertTrue(PlayerUtils.isWebPageUrl("https://example.com/live/player.html"))
+        assertTrue(PlayerUtils.isWebPageUrl("http://example.com/embed.htm?id=1"))
+        assertTrue(PlayerUtils.isWebPageUrl("https://example.com/watch.aspx"))
+        assertTrue(PlayerUtils.isWebPageUrl("https://example.com/tv.jsp"))
+
+        assertFalse(PlayerUtils.isWebPageUrl("https://cdn.example.com/live/stream.m3u8"))
+        assertFalse(PlayerUtils.isWebPageUrl("https://cdn.example.com/live/manifest.mpd"))
+        assertFalse(PlayerUtils.isWebPageUrl("https://cdn.example.com/live/channel.php?id=10"))
+        assertFalse(PlayerUtils.isWebPageUrl("http://iptv.example.com:8080/user/pass/1234"))
+        assertFalse(PlayerUtils.isWebPageUrl("https://cdn.example.com/stream.php?file=video.m3u8"))
+        assertFalse(PlayerUtils.isWebPageUrl("acestream://$validHash"))
+        assertFalse(PlayerUtils.isWebPageUrl("ftp://example.com/page.html"))
+    }
 }

@@ -1,17 +1,17 @@
 package com.example.xuper.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -19,12 +19,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import com.example.xuper.ui.LanguageManager
+import com.example.xuper.ui.stringResourceAI
+import com.example.xuper.util.AppUpdateInfo
+import com.example.xuper.util.UpdateManager
 import kotlinx.coroutines.launch
-import com.example.xuper.XuperConfigHelper
 
 @Composable
-fun XuperConfigScreen() {
+fun XuperConfigScreen(
+    onOpenLanguageDialog: () -> Unit = {}
+) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    // Limpiar preferencias heredadas obsoletas del servidor API
+    LaunchedEffect(Unit) {
+        context.getSharedPreferences("XuperPrefs", Context.MODE_PRIVATE).edit { clear() }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         @Suppress("DEPRECATION")
@@ -34,9 +46,8 @@ fun XuperConfigScreen() {
             contentColor = MaterialTheme.colorScheme.primary
         ) {
             val tabs = listOf(
-                Triple(0, "Proxies AceStream", Icons.Default.Router),
-                Triple(1, "Servidor API Xuper", Icons.Default.Dns),
-                Triple(2, "Actualización y Repo", Icons.Default.Info)
+                Triple(0, stringResourceAI("acestream_proxies"), Icons.Default.Router),
+                Triple(1, stringResourceAI("update_repo"), Icons.Default.Info)
             )
             tabs.forEach { (index, title, icon) ->
                 var isTabFocused by remember { mutableStateOf(false) }
@@ -58,93 +69,21 @@ fun XuperConfigScreen() {
 
         when (selectedTab) {
             0 -> AceStreamConfigScreen()
-            1 -> ApiConfigSection()
-            2 -> AboutAndUpdateSection()
+            1 -> AboutAndUpdateSection(onOpenLanguageDialog = onOpenLanguageDialog)
         }
     }
 }
 
 @Composable
-private fun ApiConfigSection() {
+private fun AboutAndUpdateSection(
+    onOpenLanguageDialog: () -> Unit
+) {
     val context = LocalContext.current
-    val settings = remember { XuperConfigHelper.obtenerAjustes(context) }
-
-    var apiUrl by remember { mutableStateOf(settings[0]) }
-    var user by remember { mutableStateOf(settings[1]) }
-    val passwordState = rememberTextFieldState(settings[2])
-    var showSavedMessage by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text("Configuración Servidor API Xuper", style = MaterialTheme.typography.headlineSmall)
-        Spacer(modifier = Modifier.height(24.dp))
-
-        OutlinedTextField(
-            value = apiUrl,
-            onValueChange = { apiUrl = it },
-            label = { Text("URL de la API") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(0.85f)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = user,
-            onValueChange = { user = it },
-            label = { Text("Usuario") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(0.85f)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        SecureTextField(
-            state = passwordState,
-            label = { Text("Contraseña") },
-            modifier = Modifier.fillMaxWidth(0.85f)
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-
-        var isSaveFocused by remember { mutableStateOf(false) }
-        Button(
-            onClick = {
-                XuperConfigHelper.guardarAjustes(context, apiUrl, user, passwordState.text.toString())
-                showSavedMessage = true
-            },
-            modifier = Modifier
-                .fillMaxWidth(0.5f)
-                .onFocusChanged { isSaveFocused = it.isFocused }
-                .border(
-                    width = if (isSaveFocused) 3.dp else 0.dp,
-                    color = if (isSaveFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
-                    shape = ButtonDefaults.shape
-                ),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (isSaveFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.primary,
-                contentColor = if (isSaveFocused) Color.Black else Color.White
-            )
-        ) {
-            Text("Guardar Configuración")
-        }
-
-        if (showSavedMessage) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("✓ Configuración guardada correctamente", color = com.example.xuper.ui.theme.Success)
-        }
-    }
-}
-
-@Composable
-private fun AboutAndUpdateSection() {
-    val context = LocalContext.current
-    val currentVersion = remember { com.example.xuper.util.UpdateManager.getCurrentVersionName(context) }
+    val currentVersion = remember { UpdateManager.getCurrentVersionName(context) }
+    val currentLang by LanguageManager.currentLanguage
+    val downloadProgress by UpdateManager.downloadProgress.collectAsState()
     var isChecking by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<com.example.xuper.util.AppUpdateInfo?>(null) }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var checkMessage by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
@@ -160,25 +99,44 @@ private fun AboutAndUpdateSection() {
         Text("Xuper TV", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         Spacer(modifier = Modifier.height(8.dp))
 
-        Text("Versión instalada: v$currentVersion", style = MaterialTheme.typography.titleMedium)
+        Text("v$currentVersion", style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(4.dp))
-        Text("Repositorio: https://github.com/antonio-bravo/xuper", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("https://github.com/antonio-bravo/xuper", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
+
+        var isLangFocused by remember { mutableStateOf(false) }
+        OutlinedButton(
+            onClick = onOpenLanguageDialog,
+            modifier = Modifier
+                .fillMaxWidth(0.6f)
+                .onFocusChanged { isLangFocused = it.isFocused }
+                .border(
+                    width = if (isLangFocused) 3.dp else 0.dp,
+                    color = if (isLangFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                    shape = ButtonDefaults.shape
+                )
+        ) {
+            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("${stringResourceAI("language")}: ${currentLang.displayName}")
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
 
         var isCheckFocused by remember { mutableStateOf(false) }
         Button(
             onClick = {
                 scope.launch {
                     isChecking = true
-                    checkMessage = "Buscando actualizaciones en GitHub..."
-                    val update = com.example.xuper.util.UpdateManager.checkForUpdates(context)
+                    checkMessage = LanguageManager.getString("checking_updates")
+                    val update = UpdateManager.checkForUpdates(context)
                     isChecking = false
                     if (update != null) {
                         updateInfo = update
                         checkMessage = null
                     } else {
-                        checkMessage = "✓ Tienes la versión más reciente instalada (v$currentVersion)"
+                        checkMessage = "${LanguageManager.getString("up_to_date")} (v$currentVersion)"
                     }
                 }
             },
@@ -202,7 +160,26 @@ private fun AboutAndUpdateSection() {
                 } else {
                     Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
-                Text(if (isChecking) "Buscando..." else "Buscar Actualizaciones")
+                Text(if (isChecking) stringResourceAI("checking_updates") else stringResourceAI("check_updates"))
+            }
+        }
+
+        if (downloadProgress.isDownloading) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(0.75f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LinearProgressIndicator(
+                    progress = { (downloadProgress.progressPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = downloadProgress.statusText.ifEmpty { "Descargando ${downloadProgress.progressPercent}%" },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
         }
 
@@ -218,16 +195,24 @@ private fun AboutAndUpdateSection() {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             ) {
                 Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("🚀 ¡Nueva Versión Disponible (v${update.version})!", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("${stringResourceAI("new_version_available")} (v${update.version})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Archivo a descargar: ${update.fileName}", style = MaterialTheme.typography.bodySmall)
+                    Text(update.fileName, style = MaterialTheme.typography.bodySmall)
+                    if (update.releaseNotes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = update.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { com.example.xuper.util.UpdateManager.downloadAndInstallApk(context, update) }) {
-                            Text("DESCARGAR E INSTALAR")
+                        Button(onClick = { UpdateManager.downloadAndInstallApk(context, update) }) {
+                            Text(stringResourceAI("download_install"))
                         }
-                        OutlinedButton(onClick = { com.example.xuper.util.UpdateManager.openInBrowser(context, update.releaseNotesUrl) }) {
-                            Text("VER EN GITHUB")
+                        OutlinedButton(onClick = { UpdateManager.openInBrowser(context, update.releaseNotesUrl) }) {
+                            Text(stringResourceAI("view_github"))
                         }
                     }
                 }

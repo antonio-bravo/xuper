@@ -8,7 +8,8 @@ data class Channel(
     val logo: String? = null,
     val category: String = "Otros",
     val sourceListName: String = "",
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val id: Int = 0
 )
 
 data class M3UList(

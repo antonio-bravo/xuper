@@ -98,19 +98,29 @@ class MainViewModel(private val repository: ChannelRepository) : ViewModel() {
             _errorMessage.value = null
             try {
                 val semaphore = Semaphore(4)
+                val failedLists = java.util.Collections.synchronizedList(mutableListOf<String>())
                 coroutineScope {
                     m3uLists.map { source ->
                         async {
                             if (source.enabled) {
                                 semaphore.withPermit {
-                                    val fetched = M3UParser.fetchAndParse(source.url, source.name)
-                                    repository.refreshChannels(fetched, source.name)
+                                    M3UParser.fetchAndParseResult(source.url, source.name)
+                                        .onSuccess { fetched ->
+                                            repository.refreshChannels(fetched, source.name)
+                                        }
+                                        .onFailure {
+                                            // Conservar la caché existente en Room si falla la red
+                                            failedLists.add(source.name)
+                                        }
                                 }
                             } else {
                                 repository.clearChannelsBySource(source.name)
                             }
                         }
                     }.awaitAll()
+                }
+                if (failedLists.isNotEmpty()) {
+                    _errorMessage.value = "No se pudieron actualizar: ${failedLists.joinToString(", ")}"
                 }
             } catch (e: Exception) {
                 _errorMessage.value = "Error al cargar canales: ${e.localizedMessage}"

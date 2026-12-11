@@ -14,16 +14,31 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+fun computeVersionCode(appVersionName: String, explicitCode: Int?): Int {
+    if (explicitCode != null && explicitCode > 0) return explicitCode
+    val parts = appVersionName.removePrefix("v").removePrefix("V").split(".")
+    val major = parts.getOrNull(0)?.toIntOrNull() ?: 1
+    val datePart = parts.getOrNull(1)?.take(8)?.toIntOrNull()
+    return if (datePart != null && datePart >= 20200101) {
+        (major * 100_000_000) + datePart
+    } else {
+        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        (major * 10_000) + (minor * 100) + patch
+    }
+}
+
 android {
     namespace = "com.example.xuper"
     compileSdk = 37
 
     defaultConfig {
         val appVersionName = project.findProperty("versionName")?.toString() ?: "1.20261122.221553"
+        val explicitVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull()
         applicationId = "com.example.xuper"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
+        versionCode = computeVersionCode(appVersionName, explicitVersionCode)
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -135,12 +150,16 @@ dependencies {
     // Jsoup for HTML parsing
     implementation(libs.jsoup)
 
+    // QR Code generation
+    implementation(libs.zxing.core)
+
     // Room
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
