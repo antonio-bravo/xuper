@@ -15,7 +15,9 @@ data class ZicoTvChannel(
     val id: Int,
     val name: String,
     val group: String,
-    val logoUrl: String? = null
+    val logoUrl: String? = null,
+    val epgUrl: String? = null,
+    val epgOnly: Boolean = false
 )
 
 data class ZicoTvStreamSource(
@@ -45,9 +47,24 @@ class ZicoTvManager(private val context: Context) {
         private const val USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
 
         val CANALES_FIJOS = mapOf(
-            1 to ZicoTvChannel(1, "DAZN LaLiga", "Fútbol"),
-            2 to ZicoTvChannel(2, "DAZN 1 Spain", "Deportes"),
-            3 to ZicoTvChannel(3, "DAZN 2 Spain", "Deportes"),
+            1 to ZicoTvChannel(
+                1,
+                "DAZN LaLiga",
+                "Fútbol",
+                epgUrl = "https://www.dazn.com/es-ES/epg-fixture/2wtuigi6bdoqk0p5g9f620e6d/g4xuuh9i2y2b13yamobxm8men"
+            ),
+            2 to ZicoTvChannel(
+                2,
+                "DAZN 1",
+                "Deportes",
+                epgUrl = "https://www.dazn.com/es-ES/epg-fixture/2wtuigi6bdoqk0p5g9f620e6d/g4xuuh9i2y2b13yamobxm8men"
+            ),
+            3 to ZicoTvChannel(
+                3,
+                "DAZN 2",
+                "Deportes",
+                epgUrl = "https://www.dazn.com/es-ES/epg-fixture/315scyarmf6xmewbwnc28ryti/7kz6de1zs0wq13yx0rdsszp4t"
+            ),
             4 to ZicoTvChannel(4, "LaLiga TV Bar", "Fútbol"),
             5 to ZicoTvChannel(5, "Movistar Liga de Campeones 3", "Fútbol"),
             6 to ZicoTvChannel(6, "Movistar Liga de Campeones", "Fútbol"),
@@ -55,8 +72,18 @@ class ZicoTvManager(private val context: Context) {
             8 to ZicoTvChannel(8, "Movistar Liga de Campeones 2", "Fútbol"),
             9 to ZicoTvChannel(9, "Movistar #Vamos", "Deportes"),
             10 to ZicoTvChannel(10, "ESPN Deportes", "Deportes"),
-            11 to ZicoTvChannel(11, "DAZN F1 Spain", "Motor"),
-            12 to ZicoTvChannel(12, "LaLiga TV Hypermotion", "Fútbol"),
+            11 to ZicoTvChannel(
+                11,
+                "DAZN F1",
+                "Motor",
+                epgUrl = "https://www.dazn.com/es-ES/epg-fixture/dh5fydcxhi4azr2umw5fo4d7b/ng4ei1s4tvvk182ndxjeaj08p"
+            ),
+            12 to ZicoTvChannel(
+                12,
+                "LaLiga TV Hypermotion",
+                "Fútbol",
+                epgUrl = "https://www.dazn.com/es-ES/epg-fixture/9m5b9w4d0tqwqu45vkrzj5if/1o8qrrfzjsf0r1gh6jmd74rbi2"
+            ),
             13 to ZicoTvChannel(13, "Sky Sports Main Event", "Deportes"),
             14 to ZicoTvChannel(14, "Movistar Liga de Campeones 5", "Fútbol"),
             15 to ZicoTvChannel(15, "DAZN LaLiga 2", "Fútbol"),
@@ -81,7 +108,16 @@ class ZicoTvManager(private val context: Context) {
             41 to ZicoTvChannel(41, "Movistar LaLiga 3", "Fútbol"),
             46 to ZicoTvChannel(46, "Movistar Liga de Campeones 8", "Fútbol"),
             47 to ZicoTvChannel(47, "Movistar Liga de Campeones 7", "Fútbol"),
-            48 to ZicoTvChannel(48, "Movistar Liga de Campeones 6", "Fútbol")
+            48 to ZicoTvChannel(48, "Movistar Liga de Campeones 6", "Fútbol"),
+            101 to ZicoTvChannel(101, "Eurosport 1", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/alnsxrld2terkfh16p71pan0a/1kaqhtrr0kcl11563aff0431p8", epgOnly = true),
+            102 to ZicoTvChannel(102, "Eurosport 2", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/53rj4oz4o9yzf85xba87vupps/1ga4f7hq0t8lu19ptfdbnne7v0", epgOnly = true),
+            105 to ZicoTvChannel(105, "NFL Network", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/86wy4j1zq7l2vyyq3w6m96fdl/11cfwz95fsl161bmgx3yuk3z2e", epgOnly = true),
+            107 to ZicoTvChannel(107, "FIBA TV", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/1l9qgemzk0lhe1xvs04dk1bxr7/aabd7nbrgwuw1cz4utgkd4bvu", epgOnly = true),
+            108 to ZicoTvChannel(108, "Red Bull TV", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/57edcadqrcnal4gp0ckt4l9sx/1drhnrh91tkv1fwzqxaj1tbrc", epgOnly = true),
+            109 to ZicoTvChannel(109, "Unbeaten", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/a1poanwe3ptn3f7y2s7scgaem/uzmhisztf6ek1k1d4wuu25qas", epgOnly = true),
+            112 to ZicoTvChannel(112, "Primera Federación", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/1relkhujivv331gjhvz87nv2d1/1ih4or13ou3x41uwy4lhaa2mtf", epgOnly = true),
+            113 to ZicoTvChannel(113, "Fox Footy", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/1s2p1xqn6hacn1rxbmdf4k0x4x/1x9sg48lwym6j1qc6f0kutzf5b", epgOnly = true),
+            114 to ZicoTvChannel(114, "Fox League", "DAZN", epgUrl = "https://www.dazn.com/es-ES/epg-fixture/1r59nqtp4g2tx1fixi2a5vwuit/fwgsn8lxh8ep1nzmefzwpsrpo", epgOnly = true)
         )
     }
 

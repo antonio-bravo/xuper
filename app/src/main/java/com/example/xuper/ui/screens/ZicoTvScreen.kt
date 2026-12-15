@@ -79,15 +79,14 @@ fun ZicoTvScreen(
     var isGeneratingToken by remember { mutableStateOf(false) }
 
     val categories = remember(channels) {
-        val cats = channels.map { it.group }.distinct().sorted()
-        listOf("Todos") + cats
+        buildZicoCategories(channels)
     }
 
     val filteredChannels = remember(channels, selectedCategory, searchQuery) {
         val trimmedQuery = searchQuery.trim()
         val numericQuery = trimmedQuery.removePrefix("#")
         channels.filter { channel ->
-            val matchesCategory = (selectedCategory == "Todos" || channel.group == selectedCategory)
+            val matchesCategory = matchesZicoCategory(channel, selectedCategory)
             val matchesSearch = trimmedQuery.isEmpty() ||
                 channel.name.contains(trimmedQuery, ignoreCase = true) ||
                 (numericQuery.isNotEmpty() && channel.id.toString().contains(numericQuery, ignoreCase = true)) ||
@@ -252,6 +251,12 @@ fun ZicoTvScreen(
                         modifier = if (channel.id == lastFocusedId) Modifier.focusRequester(restoreFocusRequester) else Modifier,
                         onClick = {
                             viewModel.setLastFocusedChannelId(channel.id)
+                            if (channel.epgOnly) {
+                                channel.epgUrl?.let { epgUrl ->
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, epgUrl.toUri()))
+                                }
+                                return@ZicoTvChannelCard
+                            }
                             selectedChannelForToken = channel
                             scope.launch {
                                 isGeneratingToken = true
@@ -264,6 +269,12 @@ fun ZicoTvScreen(
                                 } finally {
                                     isGeneratingToken = false
                                 }
+                            }
+                        },
+                        onLongClick = channel.epgUrl?.let { epgUrl ->
+                            {
+                                val intent = Intent(Intent.ACTION_VIEW, epgUrl.toUri())
+                                context.startActivity(intent)
                             }
                         }
                     )
@@ -612,3 +623,26 @@ fun ZicoTvChannelCard(
         }
     }
 }
+
+internal fun buildZicoCategories(channels: List<ZicoTvChannel>): List<String> {
+    val priority = listOf("DAZN", "La Liga", "Liga de Campeones")
+    val cats = channels.map { it.group }
+        .distinct()
+        .filter { group -> priority.none { it.equals(group, ignoreCase = true) } }
+        .sorted()
+    return listOf("Todos") + priority + cats
+}
+
+internal fun matchesZicoCategory(channel: ZicoTvChannel, selectedCategory: String): Boolean =
+    when (selectedCategory) {
+        "Todos" -> true
+        "DAZN" -> channel.group.equals("DAZN", ignoreCase = true) ||
+            channel.name.contains("dazn", ignoreCase = true)
+        "La Liga" -> channel.group.equals("La Liga", ignoreCase = true) ||
+            channel.name.contains("laliga", ignoreCase = true) ||
+            channel.name.contains("la liga", ignoreCase = true)
+        "Liga de Campeones" -> channel.group.equals("Liga de Campeones", ignoreCase = true) ||
+            channel.name.contains("liga de campeones", ignoreCase = true) ||
+            channel.name.contains("champions", ignoreCase = true)
+        else -> channel.group == selectedCategory
+    }
