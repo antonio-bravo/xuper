@@ -315,7 +315,7 @@ fun rememberXuperAppState(
     val context = LocalContext.current
     val navState = rememberNavigationState(
         startRoute = XuperNavKey.Tv,
-        topLevelRoutes = setOf(XuperNavKey.Tv, XuperNavKey.TvNow, XuperNavKey.Sports, XuperNavKey.Favorites, XuperNavKey.Lists, XuperNavKey.Config)
+        topLevelRoutes = setOf(XuperNavKey.Tv, XuperNavKey.TvNow, XuperNavKey.DaddyLive, XuperNavKey.Sports, XuperNavKey.Favorites, XuperNavKey.Lists, XuperNavKey.Config)
     )
     val navigator = remember { Navigator(navState) }
     return remember(viewModel, navigator) {
