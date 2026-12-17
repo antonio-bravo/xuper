@@ -1,6 +1,9 @@
 package com.example.xuper
 
 import android.app.PictureInPictureParams
+import android.app.UiModeManager
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -8,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,10 +21,15 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,18 +38,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
@@ -101,7 +116,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaybackActiveForPip && !isInPictureInPictureMode) {
+        val uiModeManager = getSystemService(UI_MODE_SERVICE) as? UiModeManager
+        val isTvDevice = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        if (!isTvDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isPlaybackActiveForPip && !isInPictureInPictureMode) {
             try {
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
@@ -225,15 +243,22 @@ fun XuperApp(isInPipMode: Boolean = false) {
         (context as? MainActivity)?.isPlaybackActiveForPip = isPlayerActive || appState.selectedChannel != null
     }
 
-    var lastBackTime by remember { mutableLongStateOf(0L) }
-    BackHandler(enabled = !isPlayerActive && appState.navigator.state.topLevelRoute == XuperNavKey.Tv) {
-        val now = System.currentTimeMillis()
-        if (now - lastBackTime < 2000) {
-            (context as? ComponentActivity)?.finish()
-        } else {
-            lastBackTime = now
-            android.widget.Toast.makeText(context, "Pulsa de nuevo para salir", android.widget.Toast.LENGTH_SHORT).show()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, isInPipMode) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !isInPipMode && appState.fullScreenUrl != null) {
+                appState.closeFullScreen()
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    var showExitDialog by remember { mutableStateOf(false) }
+    BackHandler(enabled = !isPlayerActive && appState.navigator.state.topLevelRoute == XuperNavKey.Tv && !showExitDialog) {
+        showExitDialog = true
     }
 
     DisposableEffect(isPlayerActive) {
@@ -361,6 +386,67 @@ fun XuperApp(isInPipMode: Boolean = false) {
             },
             onOpenBrowser = {
                 UpdateManager.openInBrowser(context, appState.availableUpdate!!.releaseNotesUrl)
+            }
+        )
+    }
+
+    if (showExitDialog) {
+        val cancelFocusRequester = remember { FocusRequester() }
+        var isCancelFocused by remember { mutableStateOf(false) }
+        var isConfirmFocused by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(80)
+            try {
+                cancelFocusRequester.requestFocus()
+            } catch (_: Exception) {}
+        }
+
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text("¿Salir de Xuper?") },
+            text = { Text("Se cerrará la aplicación y se limpiará la lista de últimos canales.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        appState.closeFullScreen()
+                        appState.clearRecentChannels()
+                        showExitDialog = false
+                        (context as? ComponentActivity)?.finishAndRemoveTask()
+                    },
+                    modifier = Modifier
+                        .onFocusChanged { isConfirmFocused = it.isFocused }
+                        .border(
+                            width = if (isConfirmFocused) 3.dp else 0.dp,
+                            color = if (isConfirmFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            shape = ButtonDefaults.shape
+                        ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isConfirmFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.error,
+                        contentColor = if (isConfirmFocused) Color.Black else MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Salir")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showExitDialog = false },
+                    modifier = Modifier
+                        .focusRequester(cancelFocusRequester)
+                        .onFocusChanged { isCancelFocused = it.isFocused }
+                        .border(
+                            width = if (isCancelFocused) 3.dp else 0.dp,
+                            color = if (isCancelFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
+                            shape = ButtonDefaults.shape
+                        ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isCancelFocused) com.example.xuper.ui.theme.FocusBackground else Color.Transparent,
+                        contentColor = if (isCancelFocused) Color.Black else MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Text("Cancelar")
+                }
             }
         )
     }

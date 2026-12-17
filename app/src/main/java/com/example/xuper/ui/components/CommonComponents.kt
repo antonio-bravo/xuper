@@ -902,7 +902,8 @@ fun VideoPlayer(
     }
 
     // Listener de estado, pistas de audio/vídeo/subtítulos y fallback automático
-    DisposableEffect(exoPlayer) {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(exoPlayer, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 android.util.Log.d("VideoPlayer", "State: $playbackState for $currentUrl")
@@ -1040,7 +1041,17 @@ fun VideoPlayer(
         }
         exoPlayer.addListener(listener)
 
+        val lifecycleObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP && !isInPipMode) {
+                try {
+                    exoPlayer.pause()
+                } catch (_: Exception) {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
             try {
                 exoPlayer.stop()

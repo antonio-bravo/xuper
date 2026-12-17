@@ -17,3 +17,4 @@ local.properties
 *.jks
 *.keystore
 !app/debug.keystore
+/tmp_apkm_inspect

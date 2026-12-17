@@ -74,8 +74,31 @@ fun MainTvScreen(
     onClearRecentHistory: (() -> Unit)? = null
 ) {
     var showPlayerDialog by remember { mutableStateOf<Channel?>(null) }
+    var pendingChannelPeers by remember { mutableStateOf<Int?>(null) }
     val context = LocalContext.current
     val layoutConfig = rememberAdaptiveLayoutConfig()
+    val aceStreamManager = remember { com.example.xuper.data.AceStreamManager(context) }
+
+    LaunchedEffect(showPlayerDialog) {
+        val channel = showPlayerDialog
+        if (channel != null && PlayerUtils.isAceStreamUrl(channel.url)) {
+            pendingChannelPeers = null
+            val stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(5000) {
+                    try {
+                        aceStreamManager.getStreamStats(channel.url)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+            if (showPlayerDialog == channel) {
+                pendingChannelPeers = stats?.peers
+            }
+        } else {
+            pendingChannelPeers = null
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (selectedChannel != null) {
@@ -219,7 +242,7 @@ fun MainTvScreen(
                                 .combinedClickable(
                                     onClick = {
                                         onChannelFocused(recent.url + recent.name)
-                                        onChannelSelected(recent)
+                                        showPlayerDialog = recent
                                     },
                                     onLongClick = {
                                         onChannelFocused(recent.url + recent.name)
@@ -451,7 +474,7 @@ fun MainTvScreen(
                 channels = channels,
                 onChannelSelected = {
                     onChannelFocused(it.url + it.name)
-                    onChannelSelected(it)
+                    showPlayerDialog = it
                 },
                 onChannelLongClick = {
                     onChannelFocused(it.url + it.name)
@@ -472,6 +495,7 @@ fun MainTvScreen(
             title = channel.name,
             url = channel.url,
             subtitle = if (channel.category != "Otros") "${stringResourceAI("category")}: ${channel.category}" else null,
+            peersCount = pendingChannelPeers,
             isFavorite = channel.isFavorite,
             onToggleFavorite = { onToggleFavorite(channel) },
             onPlayInternal = { formattedUrl ->
