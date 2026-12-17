@@ -102,6 +102,7 @@ fun TvSidePanel(
 
             val navItems = listOf(
                 Triple(XuperNavKey.Tv, Icons.Default.Tv, stringResourceAI("tv")),
+                Triple(XuperNavKey.TvNow, Icons.Default.LiveTv, "TVNow247"),
                 Triple(XuperNavKey.Sports, Icons.Default.SportsSoccer, stringResourceAI("sports")),
                 Triple(XuperNavKey.Favorites, Icons.Default.Favorite, stringResourceAI("favorites")),
                 Triple(XuperNavKey.Lists, Icons.AutoMirrored.Filled.List, stringResourceAI("lists")),

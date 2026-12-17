@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 sealed interface XuperNavKey : NavKey {
     @Serializable data object Tv : XuperNavKey
+    @Serializable data object TvNow : XuperNavKey
     @Serializable data object Sports : XuperNavKey
     @Serializable data object Lists : XuperNavKey
     @Serializable data object Favorites : XuperNavKey

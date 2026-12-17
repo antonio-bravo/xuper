@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Tv
@@ -74,12 +75,14 @@ import com.example.xuper.ui.screens.FavoritesScreen
 import com.example.xuper.ui.screens.ListsManagementScreen
 import com.example.xuper.ui.screens.MainTvScreen
 import com.example.xuper.ui.screens.SportsHubScreen
+import com.example.xuper.ui.screens.TvNow247Screen
 import com.example.xuper.ui.screens.XuperConfigScreen
 import com.example.xuper.ui.state.rememberXuperAppState
 import com.example.xuper.ui.stringResourceAI
 import com.example.xuper.ui.theme.XuperTheme
 import com.example.xuper.ui.viewmodel.Ak47SportsViewModel
 import com.example.xuper.ui.viewmodel.ArenaViewModel
+import com.example.xuper.ui.viewmodel.TvNow247ViewModel
 import com.example.xuper.ui.viewmodel.ZicoTvViewModel
 import com.example.xuper.util.UpdateManager
 
@@ -140,6 +143,7 @@ fun XuperApp(isInPipMode: Boolean = false) {
     val arenaViewModel: ArenaViewModel = viewModel()
     val zicoTvViewModel: ZicoTvViewModel = viewModel()
     val ak47SportsViewModel: Ak47SportsViewModel = viewModel()
+    val tvNow247ViewModel: TvNow247ViewModel = viewModel()
     val layoutConfig = rememberAdaptiveLayoutConfig()
 
     val currentChannels by appState.currentChannelsFlow.collectAsState()
@@ -192,6 +196,13 @@ fun XuperApp(isInPipMode: Boolean = false) {
                     onClearRecentHistory = { appState.clearRecentChannels() }
                 )
             }
+        }
+        entry<XuperNavKey.TvNow> { _ ->
+            TvNow247Screen(
+                viewModel = tvNow247ViewModel,
+                isSingleColumn = appState.isSingleColumn,
+                onPlayFullScreen = { url -> appState.playUrlFullScreen(url) }
+            )
         }
         entry<XuperNavKey.Favorites> { _ ->
             FavoritesScreen(
@@ -311,6 +322,7 @@ fun XuperApp(isInPipMode: Boolean = false) {
                 NavigationBar {
                     val navItems = listOf(
                         Triple(XuperNavKey.Tv, Icons.Default.Tv, stringResourceAI("tv")),
+                        Triple(XuperNavKey.TvNow, Icons.Default.LiveTv, "TVNow"),
                         Triple(XuperNavKey.Sports, Icons.Default.SportsSoccer, stringResourceAI("sports")),
                         Triple(XuperNavKey.Favorites, Icons.Default.Favorite, stringResourceAI("favorites")),
                         Triple(XuperNavKey.Lists, Icons.AutoMirrored.Filled.List, stringResourceAI("lists")),
