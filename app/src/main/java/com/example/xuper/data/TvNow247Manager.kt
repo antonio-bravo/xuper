@@ -154,9 +154,10 @@ object TvNow247Deobfuscator {
 class TvNow247LocalProxy {
     companion object {
         private const val TAG = "TvNowLocalProxy"
-        private const val MAX_CACHE_ITEMS = 80
+        private const val MAX_CACHE_ITEMS = 120
         private const val WINDOW_MAX_SEGMENTS = 12
         private const val DEFAULT_BUFFER_OFFSET = 16.0
+        private const val PLAYLIST_MIN_REFRESH_MS = 1200L
         private const val USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
         private val CANDIDATE_DOMAINS = listOf("tvnow247.top", "tvnow247.today")
@@ -190,7 +191,7 @@ class TvNow247LocalProxy {
     @Volatile
     private var activeDomain: String = "tvnow247.top"
 
-    private val fastPlaylistClient = NetworkClient.clientWithTimeout(4, 5)
+    private val fastPlaylistClient = NetworkClient.clientWithTimeout(2, 3)
     private val segmentClient = NetworkClient.clientWithTimeout(5, 8)
 
     private val segmentCache = object : LinkedHashMap<String, ByteArray>(MAX_CACHE_ITEMS, 0.75f, true) {
@@ -294,6 +295,20 @@ class TvNow247LocalProxy {
         channelId: String,
         offset: Double
     ) {
+        val now = System.currentTimeMillis()
+        val lastT = lastUpdated[channelId] ?: 0L
+        val recentCached = lastRenderedM3u8[channelId]
+        if (recentCached != null && (now - lastT) < PLAYLIST_MIN_REFRESH_MS) {
+            writeResponse(
+                output,
+                200,
+                "application/vnd.apple.mpegurl",
+                recentCached.toByteArray(StandardCharsets.UTF_8),
+                method == "HEAD"
+            )
+            return
+        }
+
         val playlistText = fetchUpstreamPlaylist(channelId)
         if (playlistText == null) {
             val cached = getCachedM3u8(channelId)
@@ -581,7 +596,7 @@ class TvNow247LocalProxy {
             "#EXT-X-MEDIA-SEQUENCE:$startSeq",
             "#EXT-X-INDEPENDENT-SEGMENTS"
         )
-        if (bufferOffset != 0.0 && contiguous.size >= 4) {
+        if (bufferOffset != 0.0 && contiguous.size >= 2) {
             val offsetVal = -kotlin.math.abs(bufferOffset)
             lines.add(String.format(java.util.Locale.US, "#EXT-X-START:TIME-OFFSET=%.1f,PRECISE=NO", offsetVal))
         }
