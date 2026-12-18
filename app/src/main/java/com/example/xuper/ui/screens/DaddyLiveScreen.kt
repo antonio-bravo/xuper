@@ -154,6 +154,7 @@ fun DaddyLiveScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 var isSearchBtnFocused by remember { mutableStateOf(false) }
+                val searchBtnScale by animateFloatAsState(if (isSearchBtnFocused) 1.12f else 1f, label = "dlhdSearchScale")
                 IconButton(
                     onClick = {
                         if (isSearchOpen && searchQuery.isNotEmpty()) {
@@ -163,11 +164,16 @@ fun DaddyLiveScreen(
                     },
                     modifier = Modifier
                         .onFocusChanged { isSearchBtnFocused = it.isFocused }
+                        .scale(searchBtnScale)
                         .border(
-                            width = if (isSearchBtnFocused) 2.dp else 0.dp,
+                            width = if (isSearchBtnFocused) 3.dp else 0.dp,
                             color = if (isSearchBtnFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
                             shape = CircleShape
-                        )
+                        ),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = if (isSearchBtnFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (isSearchBtnFocused) Color.Black else MaterialTheme.colorScheme.primary
+                    )
                 ) {
                     Icon(
                         imageVector = if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
@@ -176,15 +182,21 @@ fun DaddyLiveScreen(
                 }
 
                 var isRefreshFocused by remember { mutableStateOf(false) }
+                val refreshScale by animateFloatAsState(if (isRefreshFocused) 1.12f else 1f, label = "dlhdRefreshScale")
                 IconButton(
                     onClick = { viewModel.loadData(forceRefresh = true) },
                     modifier = Modifier
                         .onFocusChanged { isRefreshFocused = it.isFocused }
+                        .scale(refreshScale)
                         .border(
-                            width = if (isRefreshFocused) 2.dp else 0.dp,
+                            width = if (isRefreshFocused) 3.dp else 0.dp,
                             color = if (isRefreshFocused) com.example.xuper.ui.theme.FocusBorder else Color.Transparent,
                             shape = CircleShape
-                        )
+                        ),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = if (isRefreshFocused) com.example.xuper.ui.theme.FocusBackground else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (isRefreshFocused) Color.Black else MaterialTheme.colorScheme.primary
+                    )
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
                 }
