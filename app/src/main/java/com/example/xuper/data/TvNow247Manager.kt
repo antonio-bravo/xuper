@@ -154,7 +154,7 @@ object TvNow247Deobfuscator {
 class TvNow247LocalProxy {
     companion object {
         private const val TAG = "TvNowLocalProxy"
-        private const val MAX_CACHE_ITEMS = 120
+        private const val MAX_CACHE_ITEMS = 16
         private const val WINDOW_MAX_SEGMENTS = 12
         private const val DEFAULT_BUFFER_OFFSET = 16.0
         private const val PLAYLIST_MIN_REFRESH_MS = 1200L
@@ -184,6 +184,7 @@ class TvNow247LocalProxy {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var executor: ExecutorService? = null
+    private var prefetchExecutor: ExecutorService? = null
     @Volatile
     var port: Int = 0
         private set
@@ -191,8 +192,8 @@ class TvNow247LocalProxy {
     @Volatile
     private var activeDomain: String = "tvnow247.top"
 
-    private val fastPlaylistClient = NetworkClient.clientWithTimeout(2, 3)
-    private val segmentClient = NetworkClient.clientWithTimeout(5, 8)
+    private val fastPlaylistClient = NetworkClient.clientWithTimeout(5, 6)
+    private val segmentClient = NetworkClient.clientWithTimeout(6, 10)
 
     private val segmentCache = object : LinkedHashMap<String, ByteArray>(MAX_CACHE_ITEMS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean {
@@ -214,13 +215,20 @@ class TvNow247LocalProxy {
             serverSocket = socket
             port = socket.localPort
             running.set(true)
-            val pool = Executors.newCachedThreadPool()
+            val pool = Executors.newFixedThreadPool(8)
             executor = pool
+            prefetchExecutor = Executors.newFixedThreadPool(3)
             pool.execute {
                 while (running.get()) {
                     try {
                         val client = socket.accept()
-                        pool.execute { handleClient(client) }
+                        pool.execute {
+                            try {
+                                handleClient(client)
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Client handler error: ${t.message}")
+                            }
+                        }
                     } catch (_: SocketException) {
                         break
                     } catch (e: Exception) {
@@ -336,16 +344,14 @@ class TvNow247LocalProxy {
         val baseUrl = "http://127.0.0.1:$port"
         val rendered = processAndExtend(channelId, mediaSeq, targetDur, incoming, baseUrl, offset)
 
-        // Precarga predictiva en segundo plano
+        // Precarga predictiva en segundo plano (máximo 2 segmentos siguientes)
         if (incoming.isNotEmpty()) {
-            executor?.execute {
-                incoming.forEach { (_, url) ->
-                    if (!hasCachedSegment(url)) {
-                        executor?.execute {
-                            try {
-                                fetchAndDeobfuscateSegment(url)
-                            } catch (_: Exception) {}
-                        }
+            incoming.takeLast(3).forEach { (_, url) ->
+                if (!hasCachedSegment(url)) {
+                    prefetchExecutor?.execute {
+                        try {
+                            fetchAndDeobfuscateSegment(url)
+                        } catch (_: Throwable) {}
                     }
                 }
             }
