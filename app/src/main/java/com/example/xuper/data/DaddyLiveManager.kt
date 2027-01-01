@@ -3,6 +3,8 @@ package com.example.xuper.data
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
+import java.net.URLEncoder
+import java.text.Normalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -20,7 +22,7 @@ data class DaddyLiveItem(
 object DaddyLiveManager {
     private const val TAG = "DaddyLiveManager"
     private const val PREFS_NAME = "daddylive_prefs"
-    private const val KEY_CACHE_JSON = "items_json"
+    private const val KEY_CACHE_JSON = "items_json_v2"
     private const val KEY_LAST_FETCH = "last_fetch_ms"
     private const val CACHE_TTL_MS = 30 * 60 * 1000L // 30 minutos
     private const val GITHUB_FALLBACK_M3U =
@@ -53,8 +55,8 @@ object DaddyLiveManager {
 
             val activeDomain = findActiveDomain()
             if (activeDomain != null) {
-                extract247Channels(activeDomain, items, seenUrls)
                 extractLiveEvents(activeDomain, items, seenUrls)
+                extract247Channels(activeDomain, items, seenUrls)
             }
 
             // Fallback a lista M3U en GitHub si no se pudo obtener nada de los mirrors
@@ -100,16 +102,17 @@ object DaddyLiveManager {
 
     private fun fetchJsonString(url: String, timeoutSec: Long = 12): String? {
         val client = NetworkClient.clientWithTimeout(timeoutSec, timeoutSec)
-        val origin = url.substringBefore("/", url).let {
-            val idx = url.indexOf('/', url.indexOf("://") + 3)
-            if (idx > 0) url.substring(0, idx) else url
-        }
+        val idx = url.indexOf('/', url.indexOf("://") + 3)
+        val origin = if (idx > 0) url.substring(0, idx) else url
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("Referer", "$origin/channel")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
             .build()
         return try {
             client.newCall(req).execute().use { resp ->
@@ -125,59 +128,88 @@ object DaddyLiveManager {
         }
     }
 
+    private fun fetchText(url: String, timeoutSec: Long = 12): String? {
+        val client = NetworkClient.clientWithTimeout(timeoutSec, timeoutSec)
+        val idx = url.indexOf('/', url.indexOf("://") + 3)
+        val origin = if (idx > 0) url.substring(0, idx) else url
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Referer", "$origin/channel")
+            .header("X-Requested-With", "fetch")
+            .build()
+        return try {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                resp.body.string()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error descargando texto $url: ${e.message}")
+            null
+        }
+    }
+
+    fun slugifyChannel(name: String): String {
+        val normalized = Normalizer.normalize(name, Normalizer.Form.NFKD)
+        val ascii = normalized.replace(Regex("[^\\p{ASCII}]"), "")
+        return ascii
+            .replace(Regex("[^A-Za-z0-9-]+"), "-")
+            .replace(Regex("-+"), "-")
+            .trim('-')
+    }
+
     private fun extract247Channels(
         baseDomain: String,
         out: MutableList<DaddyLiveItem>,
         seenUrls: MutableSet<String>
     ) {
-        // Player 9: Canales directos HLS (.m3u8)
-        fetchJsonString("$baseDomain/player/player9.json", 15)?.let { raw ->
-            try {
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val name = obj.optString("name").trim()
-                    val url = obj.optString("url").trim()
-                    if (name.isEmpty() || url.isEmpty() || !seenUrls.add(url)) continue
-                    out.add(
-                        DaddyLiveItem(
-                            id = "dlhd_${out.size + 1}",
-                            name = name,
-                            url = url,
-                            group = classifyChannel(name),
-                            isLiveEvent = false
-                        )
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Error parseando player9.json: ${e.message}")
+        try {
+            val channelPageUrl = "$baseDomain/channel"
+            val channelHtml = fetchText(channelPageUrl, 15) ?: return
+            val tokenMatch = Regex("""var\s+CHJ\s*=\s*"([^"]+)"""").find(channelHtml)
+            val listsMatch = Regex("""var\s+enabledLists\s*=\s*(\[[^\]]+\])""").find(channelHtml)
+            if (tokenMatch == null || listsMatch == null) {
+                Log.w(TAG, "No se encontró el token CHJ o enabledLists en $channelPageUrl")
+                return
             }
-        }
 
-        // Player 2 (ESPN) & Player 6 (beIN Sports)
-        listOf("player2.json", "player6.json").forEach { file ->
-            fetchJsonString("$baseDomain/player/$file", 8)?.let { raw ->
+            val token = tokenMatch.groupValues[1]
+            val listIds = JSONArray(listsMatch.groupValues[1])
+
+            for (idx in 0 until listIds.length()) {
+                val listId = listIds.optString(idx).trim()
+                if (listId.isEmpty()) continue
+                val dataUrl = "$baseDomain/channel?action=chdata" +
+                    "&l=${URLEncoder.encode(listId, "UTF-8")}" +
+                    "&t=${URLEncoder.encode(token, "UTF-8")}"
+                val raw = fetchJsonString(dataUrl, 12) ?: continue
                 try {
                     val arr = JSONArray(raw)
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val name = obj.optString("name").trim()
-                        val url = obj.optString("url1").ifBlank { obj.optString("url2") }.trim()
-                        if (name.isEmpty() || url.isEmpty() || !seenUrls.add(url)) continue
+                        val channelId = slugifyChannel(name)
+                        if (name.isEmpty() || channelId.isEmpty()) continue
+                        val streamUrl = "$baseDomain/player/embed.php?id=${URLEncoder.encode(channelId, "UTF-8")}"
+                        if (!seenUrls.add(streamUrl)) continue
                         out.add(
                             DaddyLiveItem(
                                 id = "dlhd_${out.size + 1}",
-                                name = "DaddyLive: $name",
-                                url = url,
-                                group = "Deportes",
+                                name = name,
+                                url = streamUrl,
+                                group = classifyChannel(name),
                                 isLiveEvent = false
                             )
                         )
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Error parseando $file: ${e.message}")
+                    Log.w(TAG, "Error parseando chdata ($listId): ${e.message}")
                 }
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error en catálogo dinámico DaddyLive: ${e.message}")
         }
     }
 
@@ -252,13 +284,12 @@ object DaddyLiveManager {
                         for (k in keys) {
                             val url = ch.optString(k).trim()
                             if (url.isEmpty() || !seenUrls.add(url)) continue
-                            val chName = ch.optString("channel_name", k).trim()
                             out.add(
                                 DaddyLiveItem(
                                     id = "pop_${out.size + 1}",
-                                    name = "$evTitle ($chName)",
+                                    name = "🔥 [TOP LIVE] $evTitle (${k.replace("embed_", "Opción ")})",
                                     url = url,
-                                    group = "Eventos Populares",
+                                    group = "Eventos En Vivo - Destacados",
                                     isLiveEvent = true
                                 )
                             )
